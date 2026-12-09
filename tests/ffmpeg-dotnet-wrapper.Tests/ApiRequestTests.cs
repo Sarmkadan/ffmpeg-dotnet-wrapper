@@ -91,6 +91,49 @@ public class ApiRequestTests
     }
 
     [Fact]
+    public void TranscodeRequest_Guard_ThrowsOnNullInputPath()
+    {
+        // Arrange
+        var request = new TranscodeRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.InputPath = null!);
+    }
+
+    [Fact]
+    public void TranscodeRequest_Guard_ThrowsOnNullOutputPath()
+    {
+        // Arrange
+        var request = new TranscodeRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.OutputPath = null!);
+    }
+
+    [Fact]
+    public void TranscodeRequest_Guard_ThrowsOnNullOutputFormat()
+    {
+        // Arrange
+        var request = new TranscodeRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.OutputFormat = null!);
+    }
+
+    [Fact]
+    public void TranscodeRequest_Guard_AllowsNullCodec()
+    {
+        // Arrange
+        var request = new TranscodeRequest();
+
+        // Act
+        request.Codec = null;
+
+        // Assert
+        Assert.Null(request.Codec);
+    }
+
+    [Fact]
     public void TranscodeRequest_Validation_RequiresInputPath()
     {
         // Arrange
@@ -174,5 +217,251 @@ public class ApiRequestTests
             var context = new System.ComponentModel.DataAnnotations.ValidationContext(request);
             System.ComponentModel.DataAnnotations.Validator.ValidateObject(request, context, validateAllProperties: true);
         });
+    }
+
+    [Fact]
+    public void TrimRequest_Guard_ThrowsOnNullInputPath()
+    {
+        // Arrange
+        var request = new TrimRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.InputPath = null!);
+    }
+
+    [Fact]
+    public void TrimRequest_Guard_ThrowsOnNullOutputPath()
+    {
+        // Arrange
+        var request = new TrimRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.OutputPath = null!);
+    }
+
+    [Fact]
+    public void TrimRequest_Guard_AllowsNullOptionalProperties()
+    {
+        // Arrange
+        var request = new TrimRequest();
+
+        // Act
+        request.StartTime = null;
+        request.EndTime = null;
+        request.Duration = null;
+
+        // Assert
+        Assert.Null(request.StartTime);
+        Assert.Null(request.EndTime);
+        Assert.Null(request.Duration);
+    }
+
+    [Fact]
+    public void MergeRequest_Guard_ThrowsOnNullInputPaths()
+    {
+        // Arrange
+        var request = new MergeRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.InputPaths = null!);
+    }
+
+    [Fact]
+    public void MergeRequest_Guard_ThrowsOnNullOutputPath()
+    {
+        // Arrange
+        var request = new MergeRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.OutputPath = null!);
+    }
+
+    [Fact]
+    public void WatermarkRequest_Guard_ThrowsOnNullInputPath()
+    {
+        // Arrange
+        var request = new WatermarkRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.InputPath = null!);
+    }
+
+    [Fact]
+    public void WatermarkRequest_Guard_ThrowsOnNullOutputPath()
+    {
+        // Arrange
+        var request = new WatermarkRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.OutputPath = null!);
+    }
+
+    [Fact]
+    public void WatermarkRequest_Guard_ThrowsOnNullWatermarkPath()
+    {
+        // Arrange
+        var request = new WatermarkRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.WatermarkPath = null!);
+    }
+
+    [Fact]
+    public void SubtitleRequest_Guard_ThrowsOnNullInputPath()
+    {
+        // Arrange
+        var request = new SubtitleRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.InputPath = null!);
+    }
+
+    [Fact]
+    public void SubtitleRequest_Guard_ThrowsOnNullOutputPath()
+    {
+        // Arrange
+        var request = new SubtitleRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.OutputPath = null!);
+    }
+
+    [Fact]
+    public void SubtitleRequest_Guard_ThrowsOnNullSubtitlePath()
+    {
+        // Arrange
+        var request = new SubtitleRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.SubtitlePath = null!);
+    }
+
+    [Fact]
+    public void SubtitleRequest_Guard_ThrowsOnNullFontName()
+    {
+        // Arrange
+        var request = new SubtitleRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.FontName = null!);
+    }
+
+    [Fact]
+    public void SubtitleRequest_Guard_AllowsNullLanguage()
+    {
+        // Arrange
+        var request = new SubtitleRequest();
+
+        // Act
+        request.Language = null;
+
+        // Assert
+        Assert.Null(request.Language);
+    }
+
+    [Fact]
+    public void ThumbnailRequest_Guard_ThrowsOnNullInputPath()
+    {
+        // Arrange
+        var request = new ThumbnailRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.InputPath = null!);
+    }
+
+    [Fact]
+    public void ThumbnailRequest_Guard_ThrowsOnNullOutputPattern()
+    {
+        // Arrange
+        var request = new ThumbnailRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.OutputPattern = null!);
+    }
+
+    [Fact]
+    public void ThumbnailRequest_Guard_ThrowsOnNullTimestampsSeconds()
+    {
+        // Arrange
+        var request = new ThumbnailRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.TimestampsSeconds = null!);
+    }
+
+    [Fact]
+    public void ThumbnailRequest_Guard_ThrowsOnNullFormat()
+    {
+        // Arrange
+        var request = new ThumbnailRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.Format = null!);
+    }
+
+    [Fact]
+    public void AudioExtractRequest_Guard_ThrowsOnNullInputPath()
+    {
+        // Arrange
+        var request = new AudioExtractRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.InputPath = null!);
+    }
+
+    [Fact]
+    public void AudioExtractRequest_Guard_ThrowsOnNullOutputPath()
+    {
+        // Arrange
+        var request = new AudioExtractRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.OutputPath = null!);
+    }
+
+    [Fact]
+    public void AudioExtractRequest_Guard_ThrowsOnNullAudioCodec()
+    {
+        // Arrange
+        var request = new AudioExtractRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.AudioCodec = null!);
+    }
+
+    [Fact]
+    public void ApiRequest_Guard_ThrowsOnNullRequestId()
+    {
+        // Arrange
+        var request = new TranscodeRequest();
+
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => request.RequestId = null!);
+    }
+
+    [Fact]
+    public void ApiRequest_Guard_AllowsNullCorrelationId()
+    {
+        // Arrange
+        var request = new TranscodeRequest();
+
+        // Act
+        request.CorrelationId = null;
+
+        // Assert
+        Assert.Null(request.CorrelationId);
+    }
+
+    [Fact]
+    public void ApiRequest_Guard_AllowsNullTenantId()
+    {
+        // Arrange
+        var request = new TranscodeRequest();
+
+        // Act
+        request.TenantId = null;
+
+        // Assert
+        Assert.Null(request.TenantId);
     }
 }

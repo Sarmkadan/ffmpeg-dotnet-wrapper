@@ -14,10 +14,18 @@ namespace FFmpegDotnetWrapper.Api.DTOs;
 /// </summary>
 public abstract class ApiRequest
 {
+    private string _requestId = Guid.NewGuid().ToString();
+    private string? _correlationId;
+    private string? _tenantId;
+
     /// <summary>
     /// Unique request identifier for tracking and correlation across distributed systems.
     /// </summary>
-    public string RequestId { get; set; } = Guid.NewGuid().ToString();
+    public string RequestId
+    {
+        get => _requestId;
+        set => _requestId = value ?? throw new ArgumentNullException(nameof(RequestId));
+    }
 
     /// <summary>
     /// Timestamp when the request was received by the API.
@@ -29,13 +37,21 @@ public abstract class ApiRequest
     /// Optional correlation ID for linking related operations in a workflow.
     /// Enables tracking of composite operations across multiple API calls.
     /// </summary>
-    public string? CorrelationId { get; set; }
+    public string? CorrelationId
+    {
+        get => _correlationId;
+        set => _correlationId = value;
+    }
 
     /// <summary>
     /// Optional user or tenant identifier for multi-tenant scenarios.
     /// Enables resource isolation and audit logging per tenant.
     /// </summary>
-    public string? TenantId { get; set; }
+    public string? TenantId
+    {
+        get => _tenantId;
+        set => _tenantId = value;
+    }
 }
 
 /// <summary>
@@ -45,20 +61,40 @@ public abstract class ApiRequest
 public class TranscodeRequest : ApiRequest
 {
     private const string DefaultOutputFormat = "mp4";
+    private string _inputPath = string.Empty;
+    private string _outputPath = string.Empty;
+    private string _outputFormat = DefaultOutputFormat;
+    private string? _codec;
 
     [Required(ErrorMessage = "Input path is required")]
     [StringLength(500)]
-    public string InputPath { get; set; } = string.Empty;
+    public string InputPath
+    {
+        get => _inputPath;
+        set => _inputPath = value ?? throw new ArgumentNullException(nameof(InputPath));
+    }
 
     [Required(ErrorMessage = "Output path is required")]
     [StringLength(500)]
-    public string OutputPath { get; set; } = string.Empty;
+    public string OutputPath
+    {
+        get => _outputPath;
+        set => _outputPath = value ?? throw new ArgumentNullException(nameof(OutputPath));
+    }
 
     [StringLength(20)]
-    public string OutputFormat { get; set; } = DefaultOutputFormat;
+    public string OutputFormat
+    {
+        get => _outputFormat;
+        set => _outputFormat = value ?? throw new ArgumentNullException(nameof(OutputFormat));
+    }
 
     [StringLength(50)]
-    public string? Codec { get; set; }
+    public string? Codec
+    {
+        get => _codec;
+        set => _codec = value;
+    }
 
     [Range(1, 8000)]
     public int? Bitrate { get; set; }
@@ -82,32 +118,58 @@ public class TranscodeRequest : ApiRequest
 /// </summary>
 public class TrimRequest : ApiRequest
 {
+    private string _inputPath = string.Empty;
+    private string _outputPath = string.Empty;
+    private string? _startTime;
+    private string? _endTime;
+    private string? _duration;
+
     [Required(ErrorMessage = "Input path is required")]
-    public string InputPath { get; set; } = string.Empty;
+    public string InputPath
+    {
+        get => _inputPath;
+        set => _inputPath = value ?? throw new ArgumentNullException(nameof(InputPath));
+    }
 
     [Required(ErrorMessage = "Output path is required")]
-    public string OutputPath { get; set; } = string.Empty;
+    public string OutputPath
+    {
+        get => _outputPath;
+        set => _outputPath = value ?? throw new ArgumentNullException(nameof(OutputPath));
+    }
 
     /// <summary>
     /// Start time in format "00:00:00" or seconds.
     /// Example: "00:00:10" trims from 10 seconds in.
     /// </summary>
     [StringLength(20)]
-    public string? StartTime { get; set; }
+    public string? StartTime
+    {
+        get => _startTime;
+        set => _startTime = value;
+    }
 
     /// <summary>
     /// End time in format "00:00:00".
     /// Either EndTime or Duration must be specified.
     /// </summary>
     [StringLength(20)]
-    public string? EndTime { get; set; }
+    public string? EndTime
+    {
+        get => _endTime;
+        set => _endTime = value;
+    }
 
     /// <summary>
     /// Duration to keep, in format "00:00:00".
     /// Either EndTime or Duration must be specified.
     /// </summary>
     [StringLength(20)]
-    public string? Duration { get; set; }
+    public string? Duration
+    {
+        get => _duration;
+        set => _duration = value;
+    }
 
     /// <summary>
     /// Returns a string representation of the TrimRequest.
@@ -125,12 +187,23 @@ public class TrimRequest : ApiRequest
 /// </summary>
 public class MergeRequest : ApiRequest
 {
+    private List<string> _inputPaths = [];
+    private string _outputPath = string.Empty;
+
     [Required(ErrorMessage = "At least 2 input files are required")]
     [MinLength(2, ErrorMessage = "At least 2 input files are required")]
-    public List<string> InputPaths { get; set; } = [];
+    public List<string> InputPaths
+    {
+        get => _inputPaths;
+        set => _inputPaths = value ?? throw new ArgumentNullException(nameof(InputPaths));
+    }
 
     [Required(ErrorMessage = "Output path is required")]
-    public string OutputPath { get; set; } = string.Empty;
+    public string OutputPath
+    {
+        get => _outputPath;
+        set => _outputPath = value ?? throw new ArgumentNullException(nameof(OutputPath));
+    }
 
     /// <summary>
     /// When true, resizes all videos to match the first video's aspect ratio.
@@ -158,16 +231,31 @@ public class WatermarkRequest : ApiRequest
     private const int DefaultPositionY = 10;
     private const double DefaultOpacity = 0.8;
     private const double DefaultScale = 0.15;
+    private string _inputPath = string.Empty;
+    private string _outputPath = string.Empty;
+    private string _watermarkPath = string.Empty;
 
     [Required(ErrorMessage = "Input path is required")]
-    public string InputPath { get; set; } = string.Empty;
+    public string InputPath
+    {
+        get => _inputPath;
+        set => _inputPath = value ?? throw new ArgumentNullException(nameof(InputPath));
+    }
 
     [Required(ErrorMessage = "Output path is required")]
-    public string OutputPath { get; set; } = string.Empty;
+    public string OutputPath
+    {
+        get => _outputPath;
+        set => _outputPath = value ?? throw new ArgumentNullException(nameof(OutputPath));
+    }
 
     [Required(ErrorMessage = "Watermark path is required")]
     [StringLength(500)]
-    public string WatermarkPath { get; set; } = string.Empty;
+    public string WatermarkPath
+    {
+        get => _watermarkPath;
+        set => _watermarkPath = value ?? throw new ArgumentNullException(nameof(WatermarkPath));
+    }
 
     /// <summary>
     /// Horizontal position in pixels from the left edge.
@@ -215,18 +303,35 @@ public class SubtitleRequest : ApiRequest
 {
     private const string DefaultFontName = "Arial";
     private const int DefaultFontSize = 24;
+    private string _inputPath = string.Empty;
+    private string _outputPath = string.Empty;
+    private string _subtitlePath = string.Empty;
+    private string? _language;
+    private string _fontName = DefaultFontName;
 
     [Required(ErrorMessage = "Input path is required")]
     [StringLength(500)]
-    public string InputPath { get; set; } = string.Empty;
+    public string InputPath
+    {
+        get => _inputPath;
+        set => _inputPath = value ?? throw new ArgumentNullException(nameof(InputPath));
+    }
 
     [Required(ErrorMessage = "Output path is required")]
     [StringLength(500)]
-    public string OutputPath { get; set; } = string.Empty;
+    public string OutputPath
+    {
+        get => _outputPath;
+        set => _outputPath = value ?? throw new ArgumentNullException(nameof(OutputPath));
+    }
 
     [Required(ErrorMessage = "Subtitle path is required")]
     [StringLength(500)]
-    public string SubtitlePath { get; set; } = string.Empty;
+    public string SubtitlePath
+    {
+        get => _subtitlePath;
+        set => _subtitlePath = value ?? throw new ArgumentNullException(nameof(SubtitlePath));
+    }
 
     /// <summary>
     /// When <c>true</c>, subtitles are burned directly into the video frames.
@@ -238,13 +343,21 @@ public class SubtitleRequest : ApiRequest
     /// ISO 639-1 language code stored in the subtitle stream metadata (e.g. <c>en</c>, <c>fr</c>).
     /// </summary>
     [StringLength(10)]
-    public string? Language { get; set; }
+    public string? Language
+    {
+        get => _language;
+        set => _language = value;
+    }
 
     /// <summary>
     /// Font name used when hard-embedding subtitles. Defaults to <c>Arial</c>.
     /// </summary>
     [StringLength(100)]
-    public string FontName { get; set; } = DefaultFontName;
+    public string FontName
+    {
+        get => _fontName;
+        set => _fontName = value ?? throw new ArgumentNullException(nameof(FontName));
+    }
 
     /// <summary>
     /// Font size in points when hard-embedding subtitles.
@@ -270,10 +383,18 @@ public class ThumbnailRequest : ApiRequest
 {
     private const string DefaultFormat = "jpeg";
     private const int DefaultCount = 1;
+    private string _inputPath = string.Empty;
+    private string _outputPattern = string.Empty;
+    private List<double> _timestampsSeconds = [];
+    private string _format = DefaultFormat;
 
     [Required(ErrorMessage = "Input path is required")]
     [StringLength(500)]
-    public string InputPath { get; set; } = string.Empty;
+    public string InputPath
+    {
+        get => _inputPath;
+        set => _inputPath = value ?? throw new ArgumentNullException(nameof(InputPath));
+    }
 
     /// <summary>
     /// Output file path or pattern for the extracted thumbnail(s).
@@ -281,13 +402,21 @@ public class ThumbnailRequest : ApiRequest
     /// </summary>
     [Required(ErrorMessage = "Output pattern is required")]
     [StringLength(500)]
-    public string OutputPattern { get; set; } = string.Empty;
+    public string OutputPattern
+    {
+        get => _outputPattern;
+        set => _outputPattern = value ?? throw new ArgumentNullException(nameof(OutputPattern));
+    }
 
     /// <summary>
     /// List of specific timestamps (in seconds) at which to capture thumbnails.
     /// When empty, thumbnails are evenly distributed across the video duration.
     /// </summary>
-    public List<double> TimestampsSeconds { get; set; } = [];
+    public List<double> TimestampsSeconds
+    {
+        get => _timestampsSeconds;
+        set => _timestampsSeconds = value ?? throw new ArgumentNullException(nameof(TimestampsSeconds));
+    }
 
     /// <summary>
     /// Number of evenly-spaced thumbnails to extract. Used when <see cref="TimestampsSeconds"/> is empty.
@@ -310,7 +439,11 @@ public class ThumbnailRequest : ApiRequest
     /// <summary>
     /// Output image format. Defaults to <c>jpeg</c>.
     /// </summary>
-    public string Format { get; set; } = DefaultFormat;
+    public string Format
+    {
+        get => _format;
+        set => _format = value ?? throw new ArgumentNullException(nameof(Format));
+    }
 
     /// <summary>
     /// Returns a string representation of the ThumbnailRequest.
@@ -331,19 +464,34 @@ public class AudioExtractRequest : ApiRequest
 {
     private const string DefaultAudioCodec = "mp3";
     private const int DefaultAudioBitrate = 192;
+    private string _inputPath = string.Empty;
+    private string _outputPath = string.Empty;
+    private string _audioCodec = DefaultAudioCodec;
 
     [Required(ErrorMessage = "Input path is required")]
     [StringLength(500)]
-    public string InputPath { get; set; } = string.Empty;
+    public string InputPath
+    {
+        get => _inputPath;
+        set => _inputPath = value ?? throw new ArgumentNullException(nameof(InputPath));
+    }
 
     [Required(ErrorMessage = "Output path is required")]
     [StringLength(500)]
-    public string OutputPath { get; set; } = string.Empty;
+    public string OutputPath
+    {
+        get => _outputPath;
+        set => _outputPath = value ?? throw new ArgumentNullException(nameof(OutputPath));
+    }
 
     /// <summary>
     /// Target audio codec for extraction. Defaults to MP3.
     /// </summary>
-    public string AudioCodec { get; set; } = DefaultAudioCodec;
+    public string AudioCodec
+    {
+        get => _audioCodec;
+        set => _audioCodec = value ?? throw new ArgumentNullException(nameof(AudioCodec));
+    }
 
     /// <summary>
     /// Target audio bitrate in kbps. Defaults to 192 kbps.
