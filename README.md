@@ -4331,7 +4331,7 @@ Exception
 │   ├── InvalidStreamSelectionException          - thrown by StreamSelector for an invalid stream selection; extra: SelectorDescription, AvailableStreams
 │   ├── FfmpegNotFoundException                  - thrown by FfmpegRunnerOptions when the ffmpeg executable cannot be located; no extra properties
 │   ├── ValidationException                      - thrown when input validation fails; extra: ValidationErrors (field name to error messages)
-│   │   └── OptionsValidationException           - thrown by FfmpegRunnerOptions with every violation at once; extra: Violations
+│   │   └── OptionsValidationException           - thrown by ConversionOptions and FfmpegRunnerOptions with every violation at once; extra: Violations
 │   ├── RepositoryException                      - thrown by MediaRepository on a duplicate add or a missing ID; extra: RepositoryName
 │   ├── ConfigurationException                   - thrown for an invalid configuration value; created through ConfigurationExceptionExtensions; extra: ConfigurationKey
 │   ├── ServiceException                         - thrown by service-layer code on failure; created through ServiceExceptionExtensions; extra: ServiceName
