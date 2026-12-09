@@ -38,8 +38,8 @@ public sealed class FFmpegProcessRequest
 
     /// <summary>
     /// Optional conversion options. When set, <see cref="ConversionOptions.Validate"/> runs before the
-    /// process is started, so invalid input fails with <see cref="FFmpegDotnetWrapper.Exceptions.OptionsValidationException"/>
-    /// instead of an ffmpeg error. When <see langword="null"/>, no validation is performed.
+    /// process is started, so invalid input fails with an <see cref="ArgumentException"/> (or
+    /// <see cref="ArgumentOutOfRangeException"/>) naming the offending property instead of an ffmpeg error. When <see langword="null"/>, no validation is performed.
     /// </summary>
     public ConversionOptions? ConversionOptions { get; init; }
 

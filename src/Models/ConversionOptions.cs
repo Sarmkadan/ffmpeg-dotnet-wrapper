@@ -4,7 +4,6 @@
 // =============================================================================
 
 using FFmpegDotnetWrapper.Constants;
-using FFmpegDotnetWrapper.Exceptions;
 
 namespace FFmpegDotnetWrapper.Models;
 
@@ -24,13 +23,29 @@ public class ConversionOptions
     /// </summary>
     public const int MaxCrf = 51;
 
+    // Codec names accepted per output container, keyed by extension. Containers not listed here
+    // (for example .avi or .mov) are not checked against codecs.
+    private static readonly Dictionary<string, ContainerRules> KnownContainers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [".mp4"] = new(
+            Names("h264", "libx264", "hevc", "libx265", "av1", "libaom-av1"),
+            Names("aac", "libmp3lame", "ac3")),
+        [".mkv"] = new(
+            Names("h264", "libx264", "hevc", "libx265", "vp8", "libvpx", "vp9", "libvpx-vp9", "av1", "libaom-av1", "mpeg2video"),
+            Names("aac", "libmp3lame", "ac3", "libopus", "libvorbis", "flac", "pcm_s16le")),
+        [".webm"] = new(
+            Names("vp8", "libvpx", "vp9", "libvpx-vp9", "av1", "libaom-av1"),
+            Names("libopus", "libvorbis")),
+    };
+
     /// <summary>
     /// Path to the existing input media file. Required.
     /// </summary>
     public string? InputPath { get; set; }
 
     /// <summary>
-    /// Path of the output file. Required; its directory must exist or be creatable.
+    /// Path of the output file. Required; its directory must exist or be creatable. The extension selects
+    /// the container, which constrains <see cref="VideoCodec"/> and <see cref="AudioCodec"/>.
     /// </summary>
     public string? OutputPath { get; set; }
 
@@ -57,7 +72,7 @@ public class ConversionOptions
     public int? Height { get; set; }
 
     /// <summary>
-    /// Output frame rate in frames per second. Must be greater than zero when set.
+    /// Output frame rate in frames per second. Must be finite and greater than zero when set.
     /// </summary>
     public double? FrameRate { get; set; }
 
@@ -77,12 +92,14 @@ public class ConversionOptions
     public int? AudioChannels { get; set; }
 
     /// <summary>
-    /// FFmpeg video codec name (for example <c>libx264</c>). Must not be empty when set.
+    /// FFmpeg video codec name (for example <c>libx264</c>). Must not be empty when set, and must be
+    /// supported by the <see cref="OutputPath"/> container when that container is known.
     /// </summary>
     public string? VideoCodec { get; set; }
 
     /// <summary>
-    /// FFmpeg audio codec name (for example <c>aac</c>). Must not be empty when set.
+    /// FFmpeg audio codec name (for example <c>aac</c>). Must not be empty when set, and must be
+    /// supported by the <see cref="OutputPath"/> container when that container is known.
     /// </summary>
     public string? AudioCodec { get; set; }
 
@@ -102,141 +119,183 @@ public class ConversionOptions
     public TimeSpan? SourceDuration { get; set; }
 
     /// <summary>
-    /// Checks every rule and throws once with all violations, rather than stopping at the first.
+    /// Checks every rule in order and throws on the first violation. The exception's
+    /// <see cref="ArgumentException.ParamName"/> names the offending property.
     /// </summary>
-    /// <exception cref="OptionsValidationException">Thrown when one or more rules are violated.
-    /// <see cref="OptionsValidationException.Violations"/> lists each one.</exception>
+    /// <exception cref="ArgumentException">Thrown when a path, codec, or container/codec combination is invalid.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when a numeric or time value is outside its allowed range.</exception>
     public void Validate()
     {
-        var violations = new List<string>();
+        var inputFullPath = ValidateInputPath();
+        var outputFullPath = ValidateOutputPath();
 
-        var inputFullPath = ValidateInputPath(violations);
-        var outputFullPath = ValidateOutputPath(violations);
-        if (inputFullPath is not null && outputFullPath is not null &&
-            string.Equals(inputFullPath, outputFullPath, PathComparison))
-        {
-            violations.Add($"OutputPath must differ from InputPath: {OutputPath}");
-        }
+        if (string.Equals(inputFullPath, outputFullPath, PathComparison))
+            throw new ArgumentException($"OutputPath must differ from InputPath: {OutputPath}", nameof(OutputPath));
 
-        ValidateVideo(violations);
-        ValidateAudio(violations);
-        ValidateCodecs(violations);
-        ValidateTimeRange(violations);
-
-        if (violations.Count > 0)
-            throw new OptionsValidationException(violations);
+        ValidateVideo();
+        ValidateAudio();
+        ValidateCodecs(outputFullPath);
+        ValidateTimeRange();
     }
 
     private static StringComparison PathComparison =>
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-    private string? ValidateInputPath(List<string> violations)
+    private static HashSet<string> Names(params string[] names) => new(names, StringComparer.OrdinalIgnoreCase);
+
+    private string ValidateInputPath()
     {
         if (string.IsNullOrWhiteSpace(InputPath))
-        {
-            violations.Add("InputPath must be set");
-            return null;
-        }
+            throw new ArgumentException("InputPath must be set.", nameof(InputPath));
 
         if (!File.Exists(InputPath))
-            violations.Add($"InputPath does not exist: {InputPath}");
+            throw new ArgumentException($"InputPath does not exist: {InputPath}", nameof(InputPath));
 
-        return TryGetFullPath(InputPath);
+        return Path.GetFullPath(InputPath);
     }
 
-    private string? ValidateOutputPath(List<string> violations)
+    private string ValidateOutputPath()
     {
         if (string.IsNullOrWhiteSpace(OutputPath))
-        {
-            violations.Add("OutputPath must be set");
-            return null;
-        }
+            throw new ArgumentException("OutputPath must be set.", nameof(OutputPath));
 
-        var fullPath = TryGetFullPath(OutputPath);
-        if (fullPath is null)
-        {
-            violations.Add($"OutputPath is not a valid path: {OutputPath}");
-            return null;
-        }
+        var fullPath = TryGetFullPath(OutputPath)
+            ?? throw new ArgumentException($"OutputPath is not a valid path: {OutputPath}", nameof(OutputPath));
 
         if (Directory.Exists(fullPath))
-        {
-            violations.Add($"OutputPath is an existing directory: {OutputPath}");
-            return fullPath;
-        }
+            throw new ArgumentException($"OutputPath is an existing directory: {OutputPath}", nameof(OutputPath));
 
         var directory = Path.GetDirectoryName(fullPath);
         if (directory is null || !CanExistAsDirectory(directory))
-            violations.Add($"Output directory does not exist and cannot be created: {directory}");
+        {
+            throw new ArgumentException(
+                $"Output directory does not exist and cannot be created: {directory}", nameof(OutputPath));
+        }
 
         return fullPath;
     }
 
-    private void ValidateVideo(List<string> violations)
+    private void ValidateVideo()
     {
         if (VideoBitrateKbps is not null && Crf is not null)
-            violations.Add("VideoBitrateKbps and Crf are mutually exclusive; set only one");
+        {
+            throw new ArgumentException(
+                "VideoBitrateKbps and Crf are mutually exclusive; set only one.", nameof(VideoBitrateKbps));
+        }
 
         if (VideoBitrateKbps is { } bitrate &&
             (bitrate < FFmpegConstants.MinBitrate || bitrate > FFmpegConstants.MaxBitrate))
         {
-            violations.Add(
-                $"VideoBitrateKbps must be between {FFmpegConstants.MinBitrate} and {FFmpegConstants.MaxBitrate}, but was {bitrate}");
+            throw new ArgumentOutOfRangeException(
+                nameof(VideoBitrateKbps), bitrate,
+                $"VideoBitrateKbps must be between {FFmpegConstants.MinBitrate} and {FFmpegConstants.MaxBitrate}.");
         }
 
         if (Crf is { } crf && (crf < MinCrf || crf > MaxCrf))
-            violations.Add($"Crf must be between {MinCrf} and {MaxCrf}, but was {crf}");
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(Crf), crf, $"Crf must be between {MinCrf} and {MaxCrf}.");
+        }
 
         if (Width is { } width && (width <= 0 || width % 2 != 0))
-            violations.Add($"Width must be a positive even number, but was {width}");
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(Width), width, "Width must be a positive even number.");
+        }
 
         if (Height is { } height && (height <= 0 || height % 2 != 0))
-            violations.Add($"Height must be a positive even number, but was {height}");
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(Height), height, "Height must be a positive even number.");
+        }
 
         if (FrameRate is { } frameRate && (!double.IsFinite(frameRate) || frameRate <= 0))
-            violations.Add($"FrameRate must be greater than zero, but was {frameRate}");
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(FrameRate), frameRate, "FrameRate must be a finite number greater than zero.");
+        }
     }
 
-    private void ValidateAudio(List<string> violations)
+    private void ValidateAudio()
     {
         if (AudioBitrateKbps is { } bitrate && bitrate <= 0)
-            violations.Add($"AudioBitrateKbps must be positive, but was {bitrate}");
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(AudioBitrateKbps), bitrate, "AudioBitrateKbps must be positive.");
+        }
 
         if (AudioSampleRate is { } sampleRate && sampleRate <= 0)
-            violations.Add($"AudioSampleRate must be positive, but was {sampleRate}");
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(AudioSampleRate), sampleRate, "AudioSampleRate must be positive.");
+        }
 
         if (AudioChannels is { } channels && channels <= 0)
-            violations.Add($"AudioChannels must be positive, but was {channels}");
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(AudioChannels), channels, "AudioChannels must be positive.");
+        }
     }
 
-    private void ValidateCodecs(List<string> violations)
+    private void ValidateCodecs(string outputFullPath)
     {
         if (VideoCodec is not null && string.IsNullOrWhiteSpace(VideoCodec))
-            violations.Add("VideoCodec must not be empty when specified");
+            throw new ArgumentException("VideoCodec must not be empty when specified.", nameof(VideoCodec));
 
         if (AudioCodec is not null && string.IsNullOrWhiteSpace(AudioCodec))
-            violations.Add("AudioCodec must not be empty when specified");
+            throw new ArgumentException("AudioCodec must not be empty when specified.", nameof(AudioCodec));
+
+        var extension = Path.GetExtension(outputFullPath);
+        if (!KnownContainers.TryGetValue(extension, out var rules))
+            return;
+
+        if (VideoCodec is not null && !rules.VideoCodecs.Contains(VideoCodec))
+        {
+            throw new ArgumentException(
+                $"VideoCodec '{VideoCodec}' is not supported in the {extension} container.", nameof(VideoCodec));
+        }
+
+        if (AudioCodec is not null && !rules.AudioCodecs.Contains(AudioCodec))
+        {
+            throw new ArgumentException(
+                $"AudioCodec '{AudioCodec}' is not supported in the {extension} container.", nameof(AudioCodec));
+        }
     }
 
-    private void ValidateTimeRange(List<string> violations)
+    private void ValidateTimeRange()
     {
         if (StartTime is { } start && start < TimeSpan.Zero)
-            violations.Add($"StartTime must not be negative, but was {start}");
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(StartTime), start, "StartTime must not be negative.");
+        }
 
         if (SourceDuration is { } duration && duration <= TimeSpan.Zero)
-            violations.Add($"SourceDuration must be greater than zero, but was {duration}");
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(SourceDuration), duration, "SourceDuration must be greater than zero.");
+        }
 
         var effectiveStart = StartTime ?? TimeSpan.Zero;
         if (EndTime is { } end && end <= effectiveStart)
-            violations.Add($"EndTime ({end}) must be after StartTime ({effectiveStart})");
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(EndTime), end, $"EndTime ({end}) must be after StartTime ({effectiveStart}).");
+        }
 
         if (SourceDuration is { } sourceDuration && sourceDuration > TimeSpan.Zero)
         {
             if (StartTime is { } s && s >= sourceDuration)
-                violations.Add($"StartTime ({s}) exceeds the source duration ({sourceDuration})");
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(StartTime), s, $"StartTime ({s}) exceeds the source duration ({sourceDuration}).");
+            }
 
             if (EndTime is { } e && e > sourceDuration)
-                violations.Add($"EndTime ({e}) exceeds the source duration ({sourceDuration})");
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(EndTime), e, $"EndTime ({e}) exceeds the source duration ({sourceDuration}).");
+            }
         }
     }
 
@@ -270,4 +329,6 @@ public class ConversionOptions
 
         return existing is not null;
     }
+
+    private sealed record ContainerRules(HashSet<string> VideoCodecs, HashSet<string> AudioCodecs);
 }
