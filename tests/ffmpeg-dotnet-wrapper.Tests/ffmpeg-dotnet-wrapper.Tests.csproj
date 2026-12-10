@@ -38,6 +38,8 @@
   <ItemGroup>
     <!-- src/Middleware is excluded from the library; compile the limiter here so its internals are testable. -->
     <Compile Include="../../src/Middleware/RateLimitingMiddleware.cs" Link="Middleware/RateLimitingMiddleware.cs" />
+    <!-- src/Api/Controllers is excluded from the library and the host-only controller does not compile yet; compile the path guard alone so it is testable. -->
+    <Compile Include="../../src/Api/Controllers/MediaPathGuard.cs" Link="Api/MediaPathGuard.cs" />
   </ItemGroup>
 
   <ItemGroup>

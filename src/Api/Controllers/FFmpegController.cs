@@ -4,6 +4,7 @@
 // =============================================================================
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using FFmpegDotnetWrapper.Api.DTOs;
@@ -12,6 +13,7 @@ using FFmpegDotnetWrapper.Models;
 using FFmpegDotnetWrapper.Constants;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace FFmpegDotnetWrapper.Api.Controllers
 {
@@ -32,12 +34,43 @@ namespace FFmpegDotnetWrapper.Api.Controllers
         private readonly IFFmpegService _ffmpegService;
         private readonly ILogger<FFmpegController> _logger;
         private readonly MediaProbeService _mediaProbeService;
+        private readonly string _mediaRootDirectory;
 
-        public FFmpegController(IFFmpegService ffmpegService, ILogger<FFmpegController> logger, MediaProbeService mediaProbeService)
+        public FFmpegController(
+            IFFmpegService ffmpegService,
+            ILogger<FFmpegController> logger,
+            MediaProbeService mediaProbeService,
+            IOptions<FFmpegApiOptions>? apiOptions = null)
         {
             _ffmpegService = ffmpegService ?? throw new ArgumentNullException(nameof(ffmpegService));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _mediaProbeService = mediaProbeService ?? throw new ArgumentNullException(nameof(mediaProbeService));
+            _mediaRootDirectory = System.IO.Path.GetFullPath((apiOptions?.Value ?? new FFmpegApiOptions()).MediaRootDirectory);
+        }
+
+        /// <summary>
+        /// Resolves a client-supplied input path inside the media root and checks that it is an existing file.
+        /// Outside-root and missing paths give the same result and log message, so the response cannot be used to probe the file system.
+        /// </summary>
+        private bool TryResolveInputFile(string path, out string resolvedPath)
+        {
+            if (MediaPathGuard.TryResolveExistingFile(path, _mediaRootDirectory, out resolvedPath))
+                return true;
+
+            _logger.LogWarning("Input file rejected: outside media root or not found");
+            return false;
+        }
+
+        /// <summary>
+        /// Resolves a client-supplied output path inside the media root. The file does not need to exist.
+        /// </summary>
+        private bool TryResolveOutputPath(string path, out string resolvedPath)
+        {
+            if (MediaPathGuard.TryResolve(path, _mediaRootDirectory, out resolvedPath))
+                return true;
+
+            _logger.LogWarning("Output path rejected: outside media root");
+            return false;
         }
 
         /// <summary>
@@ -50,11 +83,11 @@ namespace FFmpegDotnetWrapper.Api.Controllers
             ArgumentNullException.ThrowIfNull(request);
             try
             {
-                if (!System.IO.File.Exists(request.InputPath))
-                {
-                    _logger.LogWarning("Input file not found: {InputPath}", request.InputPath);
+                if (!TryResolveInputFile(request.InputPath, out var inputPath))
                     return ApiResponse<ConversionResult>.Failure("Input file does not exist");
-                }
+
+                if (!TryResolveOutputPath(request.OutputPath, out var outputPath))
+                    return ApiResponse<ConversionResult>.Failure("Output path is not allowed");
 
                 var settings = new TranscodeSettings
                 {
@@ -64,7 +97,7 @@ namespace FFmpegDotnetWrapper.Api.Controllers
                     Quality = request.Quality
                 };
 
-                var result = await _ffmpegService.TranscodeAsync(request.InputPath, request.OutputPath, settings);
+                var result = await _ffmpegService.TranscodeAsync(inputPath, outputPath, settings);
 
                 _logger.LogInformation(
                     "Transcode completed: {Input} -> {Output} ({Duration}ms)",
@@ -91,8 +124,11 @@ namespace FFmpegDotnetWrapper.Api.Controllers
             ArgumentNullException.ThrowIfNull(request);
             try
             {
-                if (!System.IO.File.Exists(request.InputPath))
+                if (!TryResolveInputFile(request.InputPath, out var inputPath))
                     return ApiResponse<ConversionResult>.Failure("Input file does not exist");
+
+                if (!TryResolveOutputPath(request.OutputPath, out var outputPath))
+                    return ApiResponse<ConversionResult>.Failure("Output path is not allowed");
 
                 var settings = new TrimSettings
                 {
@@ -101,7 +137,7 @@ namespace FFmpegDotnetWrapper.Api.Controllers
                     Duration = request.Duration
                 };
 
-                var result = await _ffmpegService.TrimAsync(request.InputPath, request.OutputPath, settings);
+                var result = await _ffmpegService.TrimAsync(inputPath, outputPath, settings);
 
                 _logger.LogInformation(
                     "Trim completed: {Input} -> {Output} ({StartTime}-{Duration})",
@@ -132,15 +168,24 @@ namespace FFmpegDotnetWrapper.Api.Controllers
                 if (request.InputPaths == null || request.InputPaths.Count == 0)
                     return ApiResponse<ConversionResult>.Failure("No input files provided");
 
-                if (request.InputPaths.Any(p => !System.IO.File.Exists(p)))
-                    return ApiResponse<ConversionResult>.Failure("One or more input files do not exist");
+                var inputPaths = new List<string>(request.InputPaths.Count);
+                foreach (var path in request.InputPaths)
+                {
+                    if (!TryResolveInputFile(path, out var inputPath))
+                        return ApiResponse<ConversionResult>.Failure("One or more input files do not exist");
+
+                    inputPaths.Add(inputPath);
+                }
+
+                if (!TryResolveOutputPath(request.OutputPath, out var outputPath))
+                    return ApiResponse<ConversionResult>.Failure("Output path is not allowed");
 
                 var settings = new MergeSettings
                 {
                     MaintainAspectRatio = request.MaintainAspectRatio
                 };
 
-                var result = await _ffmpegService.MergeAsync(request.InputPaths, request.OutputPath, settings);
+                var result = await _ffmpegService.MergeAsync(inputPaths, outputPath, settings);
 
                 _logger.LogInformation(
                     "Merge completed: {Count} files -> {Output}",
@@ -166,19 +211,25 @@ namespace FFmpegDotnetWrapper.Api.Controllers
             ArgumentNullException.ThrowIfNull(request);
             try
             {
-                if (!System.IO.File.Exists(request.InputPath))
+                if (!TryResolveInputFile(request.InputPath, out var inputPath))
                     return ApiResponse<ConversionResult>.Failure("Input file does not exist");
+
+                if (!TryResolveInputFile(request.WatermarkPath, out var watermarkPath))
+                    return ApiResponse<ConversionResult>.Failure("Watermark file does not exist");
+
+                if (!TryResolveOutputPath(request.OutputPath, out var outputPath))
+                    return ApiResponse<ConversionResult>.Failure("Output path is not allowed");
 
                 var settings = new WatermarkSettings
                 {
-                    WatermarkPath = request.WatermarkPath,
+                    WatermarkPath = watermarkPath,
                     PositionX = request.PositionX,
                     PositionY = request.PositionY,
                     Opacity = request.Opacity,
                     Scale = request.Scale
                 };
 
-                var result = await _ffmpegService.WatermarkAsync(request.InputPath, request.OutputPath, settings);
+                var result = await _ffmpegService.WatermarkAsync(inputPath, outputPath, settings);
 
                 _logger.LogInformation(
                     "Watermark applied: {Input} -> {Output}",
@@ -202,13 +253,13 @@ namespace FFmpegDotnetWrapper.Api.Controllers
         {
             try
             {
-                if (!System.IO.File.Exists(filePath))
+                if (!TryResolveInputFile(filePath, out var resolvedPath))
                 {
                     return ApiResponse<MediaFile>.Failure("File not found");
                 }
 
                 // This would integrate with FFprobe or ffmpeg metadata extraction
-                var info = new MediaFile { FilePath = filePath };
+                var info = new MediaFile { FilePath = resolvedPath };
                 return ApiResponse<MediaFile>.Success(info);
             }
             catch (Exception ex)
@@ -228,24 +279,27 @@ namespace FFmpegDotnetWrapper.Api.Controllers
             ArgumentNullException.ThrowIfNull(request);
             try
             {
-                if (!System.IO.File.Exists(request.InputPath))
+                if (!TryResolveInputFile(request.InputPath, out var inputPath))
                     return ApiResponse<ConversionResult>.Failure("Input file does not exist");
 
-                if (!System.IO.File.Exists(request.SubtitlePath))
+                if (!TryResolveInputFile(request.SubtitlePath, out var subtitlePath))
                     return ApiResponse<ConversionResult>.Failure("Subtitle file does not exist");
 
-                var inputMedia = new MediaFile(request.InputPath);
+                if (!TryResolveOutputPath(request.OutputPath, out var outputPath))
+                    return ApiResponse<ConversionResult>.Failure("Output path is not allowed");
+
+                var inputMedia = new MediaFile(inputPath);
 
                 var settings = new SubtitleSettings
                 {
-                    SubtitlePath = request.SubtitlePath,
+                    SubtitlePath = subtitlePath,
                     HardEmbed = request.HardEmbed,
                     Language = request.Language,
                     FontName = request.FontName,
                     FontSize = request.FontSize
                 };
 
-                var result = await _ffmpegService.EmbedSubtitlesAsync(inputMedia, request.OutputPath, settings);
+                var result = await _ffmpegService.EmbedSubtitlesAsync(inputMedia, outputPath, settings);
 
                 _logger.LogInformation(
                     "Subtitle embedding completed ({Mode}): {Input} -> {Output}",
@@ -272,10 +326,13 @@ namespace FFmpegDotnetWrapper.Api.Controllers
             ArgumentNullException.ThrowIfNull(request);
             try
             {
-                if (!System.IO.File.Exists(request.InputPath))
+                if (!TryResolveInputFile(request.InputPath, out var inputPath))
                     return ApiResponse<ThumbnailResult>.Failure("Input file does not exist");
 
-                var inputMedia = new MediaFile(request.InputPath);
+                if (!TryResolveOutputPath(request.OutputPattern, out var outputPattern))
+                    return ApiResponse<ThumbnailResult>.Failure("Output path is not allowed");
+
+                var inputMedia = new MediaFile(inputPath);
 
                 var settings = new ThumbnailSettings
                 {
@@ -290,7 +347,7 @@ namespace FFmpegDotnetWrapper.Api.Controllers
                 foreach (var ts in request.TimestampsSeconds)
                     settings.Times.Add(TimeSpan.FromSeconds(ts));
 
-                var result = await _ffmpegService.ExtractThumbnailsAsync(inputMedia, request.OutputPattern, settings);
+                var result = await _ffmpegService.ExtractThumbnailsAsync(inputMedia, outputPattern, settings);
 
                 _logger.LogInformation(
                     "Thumbnail extraction completed: {Count} thumbnails from {Input}",
@@ -316,13 +373,13 @@ namespace FFmpegDotnetWrapper.Api.Controllers
             ArgumentNullException.ThrowIfNull(request);
             try
             {
-                if (!System.IO.File.Exists(request.InputPath))
-                {
-                    _logger.LogWarning("Input file not found: {InputPath}", request.InputPath);
+                if (!TryResolveInputFile(request.InputPath, out var inputPath))
                     return ApiResponse<ConversionResult>.Failure("Input file does not exist");
-                }
 
-                var inputMedia = new MediaFile(request.InputPath);
+                if (!TryResolveOutputPath(request.OutputPath, out var outputPath))
+                    return ApiResponse<ConversionResult>.Failure("Output path is not allowed");
+
+                var inputMedia = new MediaFile(inputPath);
 
                 // Map string audio codec to enum
                 if (!Enum.TryParse<AudioCodec>(request.AudioCodec, true, out var audioCodec))
@@ -333,7 +390,7 @@ namespace FFmpegDotnetWrapper.Api.Controllers
 
                 var result = await _ffmpegService.ExtractAudioAsync(
                     inputMedia,
-                    request.OutputPath,
+                    outputPath,
                     audioCodec,
                     request.AudioBitrate
                 );
@@ -371,17 +428,16 @@ namespace FFmpegDotnetWrapper.Api.Controllers
                     return ApiResponse<MediaFile>.Failure(PathParameterRequired, StatusCodeBadRequest);
                 }
 
-                if (!System.IO.File.Exists(path))
+                if (!TryResolveInputFile(path, out var resolvedPath))
                 {
-                    _logger.LogWarning("Probe request for non-existent file: {Path}", path);
                     return ApiResponse<MediaFile>.Failure(FileNotFound, StatusCodeNotFound);
                 }
 
                 // Probe the media file
-                var probeResult = _mediaProbeService.Probe(path);
+                var probeResult = _mediaProbeService.Probe(resolvedPath);
 
                 // Create MediaFile from probe result
-                var mediaFile = new MediaFile(path);
+                var mediaFile = new MediaFile(resolvedPath);
                 mediaFile.Duration = probeResult.Duration;
                 mediaFile.Bitrate = probeResult.Bitrate;
 
