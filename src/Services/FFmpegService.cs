@@ -1307,13 +1307,21 @@ public class FFmpegService : IFFmpegService
         if (settings.HardEmbed)
         {
             // Burn subtitles into video frames via the subtitles filter
-            var escapedPath = settings.SubtitlePath.Replace("\\", "/").Replace(":", "\\:");
-            var subtitlesFilter = $"subtitles='{escapedPath}'";
+            var subtitlePath = settings.SubtitlePath.Replace("\\", "/");
+            if (subtitlePath.Contains('"'))
+                throw new ValidationException("Subtitle path cannot contain a double quote because it is embedded in the -vf argument.");
 
-            if (!string.IsNullOrWhiteSpace(settings.FontName) || settings.FontSize != DefaultSubtitleFontSize)
+            var subtitlesFilter = $"subtitles={EscapeFilterValue(subtitlePath)}";
+            var fontName = settings.FontName ?? string.Empty;
+
+            if (!string.IsNullOrWhiteSpace(fontName) || settings.FontSize != DefaultSubtitleFontSize)
             {
-                var fontStyle = $"force_style='FontName={settings.FontName},FontSize={settings.FontSize}'";
-                subtitlesFilter = $"subtitles='{escapedPath}':{fontStyle}";
+                // force_style separates styles with ',' and cannot escape it, so a comma in the font name is rejected.
+                if (fontName.Contains(',') || fontName.Contains('"'))
+                    throw new ValidationException("FontName cannot contain ',' or '\"' because it is part of the subtitles force_style argument.");
+
+                var forceStyle = EscapeFilterValue($"FontName={fontName},FontSize={settings.FontSize}");
+                subtitlesFilter = $"{subtitlesFilter}:force_style={forceStyle}";
             }
 
             operation.AddArgument($"-vf \"{subtitlesFilter}\"");
@@ -1334,6 +1342,22 @@ public class FFmpegService : IFFmpegService
                 operation.AddArgument($"-metadata:s:s:0 language={settings.Language}");
         }
     }
+
+    /// <summary>
+    /// Escapes a literal value so it survives both FFmpeg filtergraph parsing passes and can be
+    /// used as a filter option value. The option level runs first (<c>:</c> separates options;
+    /// <c>\</c> and <c>'</c> quote), then the filtergraph level (<c>,</c> and <c>;</c> separate
+    /// filters; <c>[</c> and <c>]</c> name links; <c>\</c> and <c>'</c> quote again).
+    /// Each special character therefore gets one backslash per level.
+    /// </summary>
+    private static string EscapeFilterValue(string value)
+    {
+        var optionLevel = EscapeFilterChars(value, ":\\'");
+        return EscapeFilterChars(optionLevel, ",;[]\\'");
+    }
+
+    private static string EscapeFilterChars(string value, string specialChars) =>
+        string.Concat(value.Select(c => specialChars.Contains(c) ? $"\\{c}" : c.ToString()));
 
     /// <summary>
     /// Extracts the tail (last 10 lines) of FFmpeg error output for diagnostic purposes.
