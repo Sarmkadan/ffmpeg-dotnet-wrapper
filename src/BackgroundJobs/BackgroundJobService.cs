@@ -120,6 +120,8 @@ public class BackgroundJobService : IBackgroundJobService
 private readonly IJobQueue _jobQueue;
     private readonly Dictionary<string, BackgroundJob> _jobs = new();
     private readonly Dictionary<string, CancellationTokenSource> _cancellationTokens = new();
+    private readonly Dictionary<string, Func<CancellationToken, Task>> _pendingWork = new();
+    private readonly SemaphoreSlim _dispatchGate = new(1, 1);
     private readonly object _lockObject = new();
 
     public BackgroundJobService(ILogger<BackgroundJobService> logger, IEventPublisher eventPublisher, IJobQueue jobQueue)
@@ -149,61 +151,72 @@ public string EnqueueJob(string jobName, Func<CancellationToken, Task> jobWork, 
     if (jobWork == null)
         throw new ArgumentNullException(nameof(jobWork));
 
-    var job = new BackgroundJob
-    {
-        JobName = jobName,
-        State = JobState.Queued,
-        StatusMessage = "Waiting to be processed",
-        Metadata = metadata ?? new()
-    };
-
     var cts = new CancellationTokenSource();
+    string jobId;
 
     lock (_lockObject)
     {
-        _jobs[job.JobId] = job;
-        _cancellationTokens[job.JobId] = cts;
+        // The queue assigns the entry's ID; the job adopts it so queue entry and job share one identity.
+        jobId = _jobQueue.EnqueueAsync(jobName, priority).GetAwaiter().GetResult();
+
+        _jobs[jobId] = new BackgroundJob
+        {
+            JobId = jobId,
+            JobName = jobName,
+            State = JobState.Queued,
+            StatusMessage = "Waiting to be processed",
+            Metadata = metadata ?? new()
+        };
+        _cancellationTokens[jobId] = cts;
+        _pendingWork[jobId] = jobWork;
     }
 
-    _logger.LogInformation("Job enqueued: {JobId} ({JobName}, Priority: {Priority})", job.JobId, jobName, priority);
+    _logger.LogInformation("Job enqueued: {JobId} ({JobName}, Priority: {Priority})", jobId, jobName, priority);
 
-    // Fire off the job on thread pool with priority-based scheduling
-    _ = Task.Run(async () =>
+    _ = Task.Run(DispatchNextAsync);
+
+    return jobId;
+}
+
+/// <summary>
+/// The only dispatch path. Under the dispatch gate, takes the highest-priority queue entry and runs its work
+/// if the job is still pending. Entries whose job was cancelled before start are skipped.
+/// </summary>
+private async Task DispatchNextAsync()
+{
+    await _dispatchGate.WaitAsync();
+    try
     {
-        try
-        {
-            // Wait for job to be dequeued based on priority
-            var queuedJob = await _jobQueue.DequeueAsync();
-            if (queuedJob?.JobId == job.JobId)
-            {
-                await ProcessJobAsync(job, jobWork, cts.Token);
-            }
-            else
-            {
-                _logger.LogWarning("Job {JobId} was not dequeued, marking as failed", job.JobId);
-                lock (_lockObject)
-                {
-                    job.State = JobState.Failed;
-                    job.CompletedAt = DateTime.UtcNow;
-                    job.ErrorMessage = "Job was not dequeued from priority queue";
-                    job.StatusMessage = "Failed - not dequeued";
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error processing job {JobId}", job.JobId);
-            lock (_lockObject)
-            {
-                job.State = JobState.Failed;
-                job.CompletedAt = DateTime.UtcNow;
-                job.ErrorMessage = ex.Message;
-                job.StatusMessage = "Failed during processing";
-            }
-        }
-    }, cts.Token);
+        BackgroundJob? job = null;
+        Func<CancellationToken, Task>? jobWork = null;
+        CancellationToken token = default;
 
-    return job.JobId;
+        lock (_lockObject)
+        {
+            var queuedJob = _jobQueue.DequeueAsync().GetAwaiter().GetResult();
+            if (queuedJob == null)
+                return;
+
+            if (!_jobs.TryGetValue(queuedJob.JobId, out job))
+            {
+                // Entry belongs to another producer on the shared queue; put it back unchanged.
+                _logger.LogWarning("Requeuing entry not owned by this service: {QueueId}", queuedJob.JobId);
+                _jobQueue.EnqueueAsync(queuedJob.Payload, queuedJob.Priority, null, queuedJob.Tags).GetAwaiter().GetResult();
+                return;
+            }
+
+            if (!_pendingWork.Remove(queuedJob.JobId, out jobWork))
+                return; // Cancelled before start; already terminal.
+
+            token = _cancellationTokens[queuedJob.JobId].Token;
+        }
+
+        await ProcessJobAsync(job!, jobWork!, token);
+    }
+    finally
+    {
+        _dispatchGate.Release();
+    }
 }
 
     public Task<BackgroundJob?> GetJobAsync(string jobId)
@@ -264,6 +277,14 @@ public string EnqueueJob(string jobName, Func<CancellationToken, Task> jobWork, 
             if (!cts.IsCancellationRequested)
             {
                 cts.Cancel();
+
+                if (_pendingWork.Remove(jobId) && _jobs.TryGetValue(jobId, out var queuedJob))
+                {
+                    queuedJob.State = JobState.Cancelled;
+                    queuedJob.CompletedAt = DateTime.UtcNow;
+                    queuedJob.StatusMessage = "Cancelled before start";
+                }
+
                 _logger.LogInformation("Job cancellation requested: {JobId}", jobId);
                 return Task.FromResult(true);
             }
