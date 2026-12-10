@@ -92,16 +92,35 @@ namespace FFmpegDotnetWrapper.Middleware
         private const int MergePolicyMaxRequests = 10;
         private const int MergePolicyWindowSeconds = 3600;
 
+        // Expired windows are swept once every SweepInterval calls to AllowRequest.
+        internal const int SweepInterval = 256;
+
         private class RequestWindow
         {
             public Queue<DateTime> Timestamps { get; set; } = new();
             public DateTime WindowStart { get; set; }
+            public string PolicyName { get; set; } = string.Empty;
         }
 
         private readonly Dictionary<string, RateLimitPolicy> _policies = new();
         private readonly Dictionary<string, RequestWindow> _windows = new();
         private readonly ILogger<SlidingWindowRateLimiter> _logger;
         private readonly object _lockObject = new();
+        private int _callsSinceSweep;
+
+        /// <summary>
+        /// Number of windows currently held in memory, including expired ones not yet swept.
+        /// </summary>
+        internal int TrackedWindowCount
+        {
+            get
+            {
+                lock (_lockObject)
+                {
+                    return _windows.Count;
+                }
+            }
+        }
 
         public SlidingWindowRateLimiter(ILogger<SlidingWindowRateLimiter> logger)
         {
@@ -145,66 +164,157 @@ namespace FFmpegDotnetWrapper.Middleware
                     return true; // Allow if policy not found
                 }
 
-                var windowKey = $"{identifier}:{policyName}";
-
-                if (!_windows.TryGetValue(windowKey, out var window))
-                {
-                    window = new RequestWindow { WindowStart = DateTime.UtcNow };
-                    _windows[windowKey] = window;
-                }
-
                 var now = DateTime.UtcNow;
-                var windowSeconds = policy.WindowSeconds;
+                SweepIfDue(now);
 
-                // Remove timestamps outside the sliding window
-                while (window.Timestamps.Count > 0 &&
-                       (now - window.Timestamps.Peek()).TotalSeconds > windowSeconds)
+                var windowKey = $"{identifier}:{policyName}";
+                var count = CountActive(windowKey, policy, now);
+                if (count >= policy.MaxRequests)
                 {
-                    window.Timestamps.Dequeue();
+                    _logger.LogWarning(
+                        "Rate limit exceeded for {Identifier} on policy {PolicyName} ({Count}/{Max})",
+                        identifier,
+                        policyName,
+                        count,
+                        policy.MaxRequests);
+
+                    return false;
                 }
 
-                // Check if we're under the limit
-                if (window.Timestamps.Count < policy.MaxRequests)
-                {
-                    window.Timestamps.Enqueue(now);
-                    return true;
-                }
-
-                _logger.LogWarning(
-                    "Rate limit exceeded for {Identifier} on policy {PolicyName} ({Count}/{Max})",
-                    identifier,
-                    policyName,
-                    window.Timestamps.Count,
-                    policy.MaxRequests);
-
-                return false;
+                Record(windowKey, policy, now);
+                return true;
             }
         }
 
         /// <summary>
         /// Checks rate limit for a user/tenant combination.
-        /// Applies both global and per-user limits if configured.
+        /// The tenant window is checked first, then the per-user window when PerUserLimit is set,
+        /// using the policy registered as "{policyName}:user". Timestamps are recorded only when every
+        /// applicable window allows the request, so a denied request does not consume any quota.
         /// </summary>
         public bool AllowRequest(string? userId, string? tenantId, string policyName = "default")
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(policyName);
-            if (!_policies.TryGetValue(policyName, out var policy))
-                return true;
-
-            // Check tenant-level limit (global)
-            var tenantId_safe = tenantId ?? "default";
-            if (!AllowRequest(tenantId_safe, policyName))
-                return false;
-
-            // Check per-user limit if enabled
-            if (policy.PerUserLimit && !string.IsNullOrEmpty(userId))
+            lock (_lockObject) // atomic update
             {
-                var userKey = $"{tenantId_safe}:{userId}";
-                if (!AllowRequest(userKey, $"{policyName}:user"))
-                    return false;
+                if (!_policies.TryGetValue(policyName, out var policy))
+                    return true;
+
+                var now = DateTime.UtcNow;
+                SweepIfDue(now);
+
+                // Check tenant-level limit (global)
+                var tenantId_safe = tenantId ?? "default";
+                var checks = new List<(string Identifier, string WindowKey, RateLimitPolicy Policy)>
+                {
+                    (tenantId_safe, $"{tenantId_safe}:{policyName}", policy)
+                };
+
+                // Check per-user limit if enabled
+                if (policy.PerUserLimit && !string.IsNullOrEmpty(userId))
+                {
+                    var userPolicyName = $"{policyName}:user";
+                    if (_policies.TryGetValue(userPolicyName, out var userPolicy))
+                    {
+                        var userKey = $"{tenantId_safe}:{userId}";
+                        checks.Add((userKey, $"{userKey}:{userPolicyName}", userPolicy));
+                    }
+                    else
+                    {
+                        _logger.LogWarning("Unknown rate limit policy: {PolicyName}", userPolicyName);
+                    }
+                }
+
+                foreach (var (identifier, windowKey, checkPolicy) in checks)
+                {
+                    var count = CountActive(windowKey, checkPolicy, now);
+                    if (count >= checkPolicy.MaxRequests)
+                    {
+                        _logger.LogWarning(
+                            "Rate limit exceeded for {Identifier} on policy {PolicyName} ({Count}/{Max})",
+                            identifier,
+                            checkPolicy.PolicyName,
+                            count,
+                            checkPolicy.MaxRequests);
+
+                        return false;
+                    }
+                }
+
+                foreach (var (_, windowKey, checkPolicy) in checks)
+                {
+                    Record(windowKey, checkPolicy, now);
+                }
+
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Drops expired timestamps from the window and returns the number still active.
+        /// Caller must hold _lockObject. Does not create a window.
+        /// </summary>
+        private int CountActive(string windowKey, RateLimitPolicy policy, DateTime now)
+        {
+            if (!_windows.TryGetValue(windowKey, out var window))
+                return 0;
+
+            TrimExpired(window, policy.WindowSeconds, now);
+            return window.Timestamps.Count;
+        }
+
+        /// <summary>
+        /// Appends a timestamp to the window, creating it if needed. Caller must hold _lockObject.
+        /// </summary>
+        private void Record(string windowKey, RateLimitPolicy policy, DateTime now)
+        {
+            if (!_windows.TryGetValue(windowKey, out var window))
+            {
+                window = new RequestWindow { WindowStart = now, PolicyName = policy.PolicyName };
+                _windows[windowKey] = window;
             }
 
-            return true;
+            window.Timestamps.Enqueue(now);
+        }
+
+        private static void TrimExpired(RequestWindow window, int windowSeconds, DateTime now)
+        {
+            while (window.Timestamps.Count > 0 &&
+                   (now - window.Timestamps.Peek()).TotalSeconds > windowSeconds)
+            {
+                window.Timestamps.Dequeue();
+            }
+        }
+
+        /// <summary>
+        /// Every SweepInterval calls, removes windows whose timestamps have all expired, and windows
+        /// whose policy is no longer registered. Caller must hold _lockObject.
+        /// </summary>
+        private void SweepIfDue(DateTime now)
+        {
+            if (++_callsSinceSweep < SweepInterval)
+                return;
+
+            _callsSinceSweep = 0;
+
+            var stale = new List<string>();
+            foreach (var (key, window) in _windows)
+            {
+                if (!_policies.TryGetValue(window.PolicyName, out var policy))
+                {
+                    stale.Add(key);
+                    continue;
+                }
+
+                TrimExpired(window, policy.WindowSeconds, now);
+                if (window.Timestamps.Count == 0)
+                    stale.Add(key);
+            }
+
+            foreach (var key in stale)
+            {
+                _windows.Remove(key);
+            }
         }
 
         /// <summary>

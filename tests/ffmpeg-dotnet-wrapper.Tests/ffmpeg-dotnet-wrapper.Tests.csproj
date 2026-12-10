@@ -13,6 +13,9 @@
       - xUnit2013: Assert.Equal used for collection counts in older tests; the assertion is correct as written.
     -->
     <WarningsNotAsErrors>$(WarningsNotAsErrors);CS8600;CS8602;CS8604;CS8605;CS8620;CS8625;CA1416;xUnit1031;xUnit2013</WarningsNotAsErrors>
+    <!-- IDE0161: src/Middleware/RateLimitingMiddleware.cs (compiled into this project) uses a block-scoped namespace.
+         Left as-is to keep that file's diff minimal. -->
+    <NoWarn>$(NoWarn);IDE0161</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -30,6 +33,11 @@
 
   <ItemGroup>
     <ProjectReference Include="../../FFmpegDotnetWrapper.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- src/Middleware is excluded from the library; compile the limiter here so its internals are testable. -->
+    <Compile Include="../../src/Middleware/RateLimitingMiddleware.cs" Link="Middleware/RateLimitingMiddleware.cs" />
   </ItemGroup>
 
   <ItemGroup>
