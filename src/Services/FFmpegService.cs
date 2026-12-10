@@ -1209,7 +1209,7 @@ public class FFmpegService : IFFmpegService
                     var timestamp = settings.Times[i];
                     var singleOutput = settings.Times.Count == 1
                         ? outputPattern
-                        : string.Format(outputPattern.Replace("FrameNumberPattern", "{0:D3}"), i + 1);
+                        : outputPattern.Replace(FrameNumberPattern, (i + 1).ToString("D3"));
 
                     var operation = BuildThumbnailOperation(inputMedia, singleOutput, settings, timestamp);
                     var opResult = await ExecuteFFmpegAsync(operation, cancellationToken);
@@ -1230,10 +1230,10 @@ public class FFmpegService : IFFmpegService
                 var ext = Path.GetExtension(fileNameTemplate);
                 var searchPattern = "*" + ext;
 
+                var prefix = Path.GetFileNameWithoutExtension(fileNameTemplate).Replace(FrameNumberPattern, "").TrimEnd('_');
+
                 var generatedFiles = Directory.GetFiles(directory, searchPattern)
-                    .Where(f => f.StartsWith(
-                        Path.Combine(directory, Path.GetFileNameWithoutExtension(fileNameTemplate).Replace("FrameNumberPattern", "").TrimEnd('_')),
-                        StringComparison.OrdinalIgnoreCase))
+                    .Where(f => Path.GetFileName(f).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                     .OrderBy(f => f)
                     .ToList();
 
