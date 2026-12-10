@@ -867,10 +867,12 @@ public class FFmpegService : IFFmpegService
                 ParseProgressFromStdOut = true
             };
 
-            var runResult = await _processRunner.RunAsync(request, progress, cancellationToken);
+            var observer = new LastProgressObserver(progress);
+            var runResult = await _processRunner.RunAsync(request, observer, cancellationToken);
 
             sw.Stop();
             result.Duration = sw.Elapsed;
+            result.ProgressPercentage = totalDuration > TimeSpan.Zero ? observer.LastPercentage : null;
 
             if (runResult.TimedOut)
             {
@@ -909,6 +911,38 @@ public class FFmpegService : IFFmpegService
             result.MarkAsFailed(ex.Message);
             _logger.LogError(ex, "{Operation} operation execution error", operation.Type);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Forwards each progress snapshot to the caller while remembering the most recent percentage,
+    /// so the final value can be recorded on the <see cref="ConversionResult"/>.
+    /// </summary>
+    private sealed class LastProgressObserver : IProgress<FFmpegProgressUpdate>
+    {
+        private readonly IProgress<FFmpegProgressUpdate> _inner;
+
+        /// <summary>
+        /// Creates an observer that forwards updates to <paramref name="inner"/>.
+        /// </summary>
+        /// <param name="inner">Receiver of every progress snapshot.</param>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="inner"/> is <c>null</c>.</exception>
+        public LastProgressObserver(IProgress<FFmpegProgressUpdate> inner)
+        {
+            ArgumentNullException.ThrowIfNull(inner);
+            _inner = inner;
+        }
+
+        /// <summary>
+        /// Percentage (0-100) from the most recent snapshot, or <c>null</c> if none was reported.
+        /// </summary>
+        public double? LastPercentage { get; private set; }
+
+        /// <inheritdoc/>
+        public void Report(FFmpegProgressUpdate value)
+        {
+            LastPercentage = value.ProgressPercentage;
+            _inner.Report(value);
         }
     }
 

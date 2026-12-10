@@ -87,7 +87,9 @@ private const double PercentScale = 100.0;
 
         string stderrTail;
         lock (stderrLock)
-            stderrTail = stderrBuffer.ToString();
+            stderrTail = stderrBuffer.Length > MaxRetainedStderrChars
+                ? stderrBuffer.ToString(stderrBuffer.Length - MaxRetainedStderrChars, MaxRetainedStderrChars)
+                : stderrBuffer.ToString();
 
         var timedOut = timeoutCts.IsCancellationRequested;
         var wasCancelled = !timedOut && cancellationToken.IsCancellationRequested;
@@ -168,7 +170,10 @@ private const double PercentScale = 100.0;
             lock (bufferLock)
             {
                 buffer.Append(line).Append('\n');
-                if (buffer.Length > MaxRetainedStderrChars)
+
+                // Trim in batches once the buffer is twice the cap, so the O(n) front removal
+                // is amortized over many lines instead of running on every stderr line.
+                if (buffer.Length > MaxRetainedStderrChars * 2)
                     buffer.Remove(0, buffer.Length - MaxRetainedStderrChars);
             }
         }

@@ -106,6 +106,19 @@ public class ConversionResult
     public TimeSpan GetElapsedTime() => Duration;
 
     /// <summary>
+    /// Gets the progress percentage of the conversion operation (0-100), computed from
+    /// the ratio of processed duration to total duration as reported by FFmpeg's <c>out_time_us</c>
+    /// field during the operation. Returns <c>null</c> if the total duration was unknown or
+    /// the operation did not report progress updates.
+    /// </summary>
+    /// <remarks>
+    /// This value is set when the conversion completes and progress updates were received.
+    /// A value of <c>null</c> indicates that progress tracking was not enabled or the total
+    /// duration was not available during the operation.
+    /// </remarks>
+    public double? ProgressPercentage { get; set; }
+
+    /// <summary>
     /// Gets the size reduction percentage if output file exists and operation was successful.
     /// </summary>
     /// <param name="originalSize">Size of the original file in bytes.</param>
