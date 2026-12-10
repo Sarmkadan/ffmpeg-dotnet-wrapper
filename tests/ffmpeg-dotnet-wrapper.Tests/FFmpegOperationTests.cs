@@ -39,11 +39,42 @@ public class FFmpegOperationTests
 
         var cmd = op.BuildCommandLine();
 
-        cmd.Should().StartWith("ffmpeg");
-        cmd.Should().Contain("-i \"/input/source.mp4\"");
+        cmd.Should().NotStartWith("ffmpeg");
+        cmd.Should().StartWith("-i \"/input/source.mp4\"");
         cmd.Should().Contain("-c:v h264");
         cmd.Should().Contain("-crf 23");
         cmd.Should().EndWith("\"/output/result.mp4\"");
+    }
+
+    /// <summary>
+    /// Tests that input arguments are emitted before the first <c>-i</c>, in insertion order,
+    /// and that the command line does not include the executable name.
+    /// </summary>
+    [Fact]
+    public void BuildCommandLine_InputArguments_AreEmittedBeforeFirstInput()
+    {
+        var op = new FFmpegOperation { OutputFile = "/output/result.mp4" };
+        op.AddInputArgument("-hwaccel cuda");
+        op.AddInputArgument("-threads 4");
+        op.AddInputFile("/input/source.mp4");
+        op.AddArgument("-c:v h264_nvenc");
+
+        var cmd = op.BuildCommandLine();
+
+        cmd.Should().Be("-hwaccel cuda -threads 4 -i \"/input/source.mp4\" -c:v h264_nvenc \"/output/result.mp4\"");
+    }
+
+    /// <summary>
+    /// Tests that whitespace or empty input arguments are ignored.
+    /// </summary>
+    [Fact]
+    public void AddInputArgument_WhitespaceArgument_IsIgnored()
+    {
+        var op = new FFmpegOperation();
+        op.AddInputArgument("   ");
+        op.AddInputArgument(string.Empty);
+
+        op.InputArguments.Should().BeEmpty();
     }
 
     /// <summary>

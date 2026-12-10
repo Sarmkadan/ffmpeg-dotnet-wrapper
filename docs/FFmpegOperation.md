@@ -21,6 +21,9 @@ The ordered list of input file paths that FFmpeg will process. The order corresp
 #### `public string OutputFile`
 The path to the output file that FFmpeg will produce. This value is required for validation and becomes the final positional argument in the command line.
 
+#### `public List<string> InputArguments`
+Options that FFmpeg must see before the first `-i` (for example `-hwaccel cuda`). Emitted in insertion order ahead of all input files. Mutable via `AddInputArgument`.
+
 #### `public List<string> Arguments`
 The list of raw FFmpeg arguments (flags, filters, codec options, etc.) to be placed between the input file specifications and the output file in the generated command. Each element is appended as a separate argument token. This list is mutable via `AddArgument` and `AddArguments`.
 
@@ -62,10 +65,16 @@ Appends multiple argument tokens to the `Arguments` list in the order they are p
 - **Parameters**: `arguments` — a collection of argument strings.
 - **Throws**: `ArgumentNullException` if `arguments` is `null`; `ArgumentException` if any element in the collection is `null`, empty, or whitespace.
 
-#### `public string BuildCommandLine()`
-Constructs the full FFmpeg command-line string from the operation’s current state. The generated string follows the pattern: `ffmpeg [arguments] -i [input1] -i [input2] ... [arguments] [output]`.
+#### `public void AddInputArgument(string argument)`
+Appends a single option token to the `InputArguments` list, so it is emitted before the first `-i`.
 
-- **Returns**: The complete command-line string suitable for passing to an FFmpeg process.
+- **Parameters**: `argument` — the option string (e.g., `"-hwaccel cuda"`).
+- **Behavior**: `null`, empty, or whitespace values are ignored.
+
+#### `public string BuildCommandLine()`
+Constructs the FFmpeg argument string from the operation’s current state. The generated string follows the pattern: `[input arguments] -i [input1] -i [input2] ... [arguments] [output]`. The executable name is not included; pass the path of the `ffmpeg` binary separately (for example as `FFmpegProcessRequest.FileName`).
+
+- **Returns**: The argument string suitable for passing to an FFmpeg process as its arguments.
 - **Throws**: `InvalidOperationException` if `OutputFile` is `null` or empty, or if `InputFiles` contains no entries.
 
 #### `public void Validate()`
@@ -103,7 +112,7 @@ operation.Validate();
 
 string commandLine = operation.BuildCommandLine();
 Console.WriteLine(commandLine);
-// Output: ffmpeg -i "C:\input\source.mov" -c:v libx264 -preset medium -crf 23 "C:\output\video.mp4"
+// Output: -i "C:\input\source.mov" -c:v libx264 -preset medium -crf 23 "C:\output\video.mp4"
 ```
 
 ### Example 2: Cloning and Modifying for Batch Processing
@@ -137,7 +146,7 @@ foreach (string sourceFile in Directory.GetFiles(@"C:\input", "*.mp4"))
 
 - **Thread safety**: Instance members are not synchronized. Concurrent reads and writes to the same `FFmpegOperation` from multiple threads will result in undefined behavior. Cloning is the recommended approach when an operation template must be shared across threads.
 - **Validation timing**: `Validate()` should be called after all inputs and arguments are configured and before execution is requested. `BuildCommandLine()` does not implicitly call `Validate()`; it only checks the minimal conditions required to produce a syntactically valid command line.
-- **Argument ordering**: The `Arguments` list is emitted in the exact order elements were added. FFmpeg is sensitive to argument placement relative to input files; ensure arguments intended for specific inputs are added after the corresponding `AddInputFile` call, as `BuildCommandLine` places all global arguments before the first `-i` and does not interleave per-input options automatically.
+- **Argument ordering**: The `Arguments` list is emitted in the exact order elements were added. FFmpeg is sensitive to argument placement relative to input files; ensure arguments intended for specific inputs are added after the corresponding `AddInputFile` call, as `BuildCommandLine` places all global arguments before the first `-i` and does not interleave per-input options automatically. Options that must precede the inputs (such as `-hwaccel`) belong in `InputArguments`, not `Arguments`.
 - **Cloning semantics**: `Clone()` assigns a new `Id` and resets `ExecutedAt` to `null`. The `CustomProperties` dictionary is deep-copied; modifications to the clone’s dictionary do not affect the original.
 - **Timeout and Priority**: These properties are hints consumed by the execution layer. Setting `Timeout` to a very low value may cause premature termination of valid long-running operations. `Priority` values are platform-dependent; consult the execution environment’s documentation for valid ranges.
 - **Empty collections**: `InputFiles` and `Arguments` may be empty during intermediate configuration steps, but `Validate()` and `BuildCommandLine()` will fail if `InputFiles` is empty or `OutputFile` is not set at the time of their invocation.

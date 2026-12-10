@@ -952,7 +952,7 @@ public class FFmpegService : IFFmpegService
         if (settings.HardwareAcceleration != HwAccel.None)
         {
             var hwAccelName = GetHwAccelName(settings.HardwareAcceleration);
-            operation.Arguments.Insert(0, $"-hwaccel {hwAccelName}");
+            operation.AddInputArgument($"-hwaccel {hwAccelName}");
         }
 
         var videoCodec = GetVideoCodecName(settings.VideoCodec, settings.HardwareAcceleration);

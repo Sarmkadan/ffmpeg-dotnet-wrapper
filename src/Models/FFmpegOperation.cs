@@ -15,6 +15,12 @@ public class FFmpegOperation
     public FFmpegOperationType Type { get; set; }
     public List<string> InputFiles { get; set; } = new();
     public string OutputFile { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Options that FFmpeg must see before the first <c>-i</c> (for example <c>-hwaccel cuda</c>).
+    /// Emitted in insertion order ahead of all input files.
+    /// </summary>
+    public List<string> InputArguments { get; set; } = new();
     public List<string> Arguments { get; set; } = new();
     public TimeSpan? Timeout { get; set; }
     public int? Priority { get; set; }
@@ -52,28 +58,26 @@ public class FFmpegOperation
     }
 
     /// <summary>
-    /// Builds the complete FFmpeg command line.
+    /// Adds an option that is emitted before the first input file.
+    /// </summary>
+    public void AddInputArgument(string argument)
+    {
+        if (!string.IsNullOrWhiteSpace(argument))
+            InputArguments.Add(argument);
+    }
+
+    /// <summary>
+    /// Builds the FFmpeg argument string (without the executable name), in the order
+    /// <see cref="InputArguments"/>, <c>-i</c> for each input file, <see cref="Arguments"/>, then the output file.
     /// </summary>
     public string BuildCommandLine()
     {
-        var cmd = new System.Text.StringBuilder("ffmpeg");
+        var parts = new List<string>(InputArguments);
+        parts.AddRange(InputFiles.Select(input => $"-i \"{input}\""));
+        parts.AddRange(Arguments);
+        parts.Add($"\"{OutputFile}\"");
 
-        // Add input files
-        foreach (var input in InputFiles)
-        {
-            cmd.Append($" -i \"{input}\"");
-        }
-
-        // Add arguments
-        foreach (var arg in Arguments)
-        {
-            cmd.Append($" {arg}");
-        }
-
-        // Add output file
-        cmd.Append($" \"{OutputFile}\"");
-
-        return cmd.ToString();
+        return string.Join(" ", parts);
     }
 
     /// <summary>
@@ -120,6 +124,7 @@ public class FFmpegOperation
             Type = Type,
             InputFiles = new List<string>(InputFiles),
             OutputFile = OutputFile,
+            InputArguments = new List<string>(InputArguments),
             Arguments = new List<string>(Arguments),
             Timeout = Timeout,
             Priority = Priority,

@@ -2160,7 +2160,7 @@ operation.AddArguments("-preset", "fast");
 var commandLine = operation.BuildCommandLine();
 Console.WriteLine(commandLine);
 /* Output:
-ffmpeg -i "/input/video1.mp4" -i "/input/video2.mp4" -c:v libx264 -crf 23 -preset fast "/output/transcoded.mp4"
+-i "/input/video1.mp4" -i "/input/video2.mp4" -c:v libx264 -crf 23 -preset fast "/output/transcoded.mp4"
 */
 
 // Clone the operation to create an independent copy
