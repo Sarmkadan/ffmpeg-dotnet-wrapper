@@ -291,4 +291,37 @@ public static class ExtensionMethods
         return 0.0;
     }
 
+    /// <summary>
+    /// Parses a fraction string (e.g., "30000/1001") or a plain double string into a double.
+    /// Handles ffprobe's r_frame_rate format which is typically "num/den".
+    /// Returns 0.0 if parsing fails.
+    /// </summary>
+    public static double ParseFractionDouble(this string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return 0.0;
+        }
+
+        // Try direct parse first (e.g., "30.0", "25")
+        if (double.TryParse(value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double result))
+        {
+            return result;
+        }
+
+        // Try fraction parse (e.g., "30000/1001", "25/1")
+        var slashIndex = value.IndexOf('/');
+        if (slashIndex > 0 && slashIndex < value.Length - 1)
+        {
+            if (double.TryParse(value.Substring(0, slashIndex), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double numerator)
+                && double.TryParse(value.Substring(slashIndex + 1), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double denominator)
+                && denominator != 0)
+            {
+                return numerator / denominator;
+            }
+        }
+
+        return 0.0;
+    }
+
 }

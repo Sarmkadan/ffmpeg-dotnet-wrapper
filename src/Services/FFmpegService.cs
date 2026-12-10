@@ -307,11 +307,12 @@ public class FFmpegService : IFFmpegService
             "Starting {Operation} operation for {File} with output {OutputPath}",
             operationType, Path.GetFileName(filePath), filePath);
 
+        Process? process = null;
         try
         {
             var ffprobeArgs = $"-v quiet -print_format json -show_format -show_streams \"{filePath}\"";
 
-            using var process = new Process
+            process = new Process
             {
                 StartInfo = new ProcessStartInfo
                 {
@@ -327,45 +328,86 @@ public class FFmpegService : IFFmpegService
             cancellationToken.ThrowIfCancellationRequested();
             process.Start();
 
-        // Read stdout and stderr concurrently to prevent deadlocks
-        var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            // Read stdout and stderr concurrently to prevent deadlocks
+            var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
 
-        await process.WaitForExitAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken);
 
-        var output = await outputTask;
-        var error = await errorTask;
+            var output = await outputTask;
+            var error = await errorTask;
 
-        if (process.ExitCode != 0)
-        {
-            throw new FFmpegProcessException($"ffprobe failed with exit code {process.ExitCode}. Error: {error}", process.ExitCode);
-        }
+            if (process.ExitCode != 0)
+            {
+                throw new FFmpegProcessException($"ffprobe failed with exit code {process.ExitCode}. Error: {error}", process.ExitCode);
+            }
 
-            var ffprobeResult = System.Text.Json.JsonDocument.Parse(output);
-            var format = ffprobeResult.RootElement.GetProperty("format");
+            using var ffprobeResult = System.Text.Json.JsonDocument.Parse(output);
+            var root = ffprobeResult.RootElement;
 
-            mediaFile.FormatName = format.GetProperty("format_name").GetString();
-            mediaFile.Duration = TimeSpan.FromSeconds(format.GetProperty("duration").GetDouble());
-            mediaFile.FileSize = format.GetProperty("size").GetInt64();
-            mediaFile.BitRate = format.GetProperty("bit_rate").GetInt64();
+            if (root.TryGetProperty("format", out var format))
+            {
+                if (format.TryGetProperty("format_name", out var formatName))
+                    mediaFile.FormatName = formatName.GetString();
 
-            if (ffprobeResult.RootElement.TryGetProperty("streams", out var streamsElement))
+                if (format.TryGetProperty("duration", out var durationProp))
+                {
+                    var durationStr = durationProp.GetString();
+                    if (double.TryParse(durationStr, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var durationSec))
+                        mediaFile.Duration = TimeSpan.FromSeconds(durationSec);
+                }
+
+                if (format.TryGetProperty("size", out var sizeProp))
+                {
+                    var sizeStr = sizeProp.GetString();
+                    if (long.TryParse(sizeStr, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var size))
+                        mediaFile.FileSize = size;
+                }
+
+                if (format.TryGetProperty("bit_rate", out var bitrateProp))
+                {
+                    var bitrateStr = bitrateProp.GetString();
+                    if (long.TryParse(bitrateStr, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var bitrate))
+                        mediaFile.BitRate = bitrate;
+                }
+            }
+
+            if (root.TryGetProperty("streams", out var streamsElement))
             {
                 foreach (var streamElement in streamsElement.EnumerateArray())
                 {
-                    var codecType = streamElement.GetProperty("codec_type").GetString();
+                    var codecType = streamElement.TryGetProperty("codec_type", out var ct) ? ct.GetString() : null;
                     if (codecType == "video")
                     {
-                        mediaFile.Width = streamElement.GetProperty("width").GetInt32();
-                        mediaFile.Height = streamElement.GetProperty("height").GetInt32();
-                        mediaFile.FrameRate = (int)Math.Round(streamElement.GetProperty("r_frame_rate").GetString().ParseDouble());
-                        mediaFile.VideoCodec = streamElement.GetProperty("codec_name").GetString();
+                        if (streamElement.TryGetProperty("width", out var w))
+                            mediaFile.Width = w.GetInt32();
+
+                        if (streamElement.TryGetProperty("height", out var h))
+                            mediaFile.Height = h.GetInt32();
+
+                        if (streamElement.TryGetProperty("r_frame_rate", out var rfr))
+                        {
+                            var rfrStr = rfr.GetString();
+                            mediaFile.FrameRate = rfrStr.ParseFractionDouble();
+                        }
+
+                        if (streamElement.TryGetProperty("codec_name", out var vcn))
+                            mediaFile.VideoCodec = vcn.GetString();
                     }
                     else if (codecType == "audio")
                     {
-                        mediaFile.AudioCodec = streamElement.GetProperty("codec_name").GetString();
-                        mediaFile.SampleRate = streamElement.GetProperty("sample_rate").GetInt32();
-                        mediaFile.Channels = streamElement.GetProperty("channels").GetInt32();
+                        if (streamElement.TryGetProperty("codec_name", out var acn))
+                            mediaFile.AudioCodec = acn.GetString();
+
+                        if (streamElement.TryGetProperty("sample_rate", out var sr))
+                        {
+                            var srStr = sr.GetString();
+                            if (int.TryParse(srStr, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var sampleRate))
+                                mediaFile.AudioSampleRate = sampleRate;
+                        }
+
+                        if (streamElement.TryGetProperty("channels", out var ch))
+                            mediaFile.AudioChannels = ch.GetInt32();
                     }
                 }
             }
@@ -376,6 +418,22 @@ public class FFmpegService : IFFmpegService
                 "Completed {Operation} operation for {File} with output {OutputPath} in {DurationMs}ms; success: {Success}",
                 operationType, Path.GetFileName(filePath), filePath, stopwatch.ElapsedMilliseconds, true);
             return mediaFile;
+        }
+        catch (OperationCanceledException)
+        {
+            // Kill the ffprobe process tree on cancellation to avoid orphaned processes
+            if (process != null && !process.HasExited)
+            {
+                try
+                {
+                    process.Kill(true);
+                }
+                catch
+                {
+                    // Best effort - process may have already exited
+                }
+            }
+            throw;
         }
         catch (Exception ex)
         {

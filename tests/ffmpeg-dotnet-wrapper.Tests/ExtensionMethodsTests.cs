@@ -89,4 +89,39 @@ public class ExtensionMethodsTests
         Assert.Equal(3, batches[2].Count);
         Assert.Equal(1, batches[3].Count);
     }
+
+    [Fact]
+    public void ParseFractionDouble_ShouldHandleSimpleValues()
+    {
+        // Plain numbers should parse directly
+        Assert.Equal(30.0, "30.0".ParseFractionDouble());
+        Assert.Equal(25, "25".ParseFractionDouble());
+        Assert.Equal(0.0, "N/A".ParseFractionDouble());
+        Assert.Equal(0.0, ((string?)null).ParseFractionDouble());
+        Assert.Equal(0.0, "".ParseFractionDouble());
+    }
+
+    [Fact]
+    public void ParseFractionDouble_ShouldHandleFractions()
+    {
+        // Standard fraction
+        Assert.Equal(30.0, "30000/1000".ParseFractionDouble());
+        // The problematic ffprobe fraction (30000/1001 ≈ 29.97)
+        Assert.Equal(29.97, "30000/1001".ParseFractionDouble(), 0.001);
+        // Simple fraction
+        Assert.Equal(25.0, "25/1".ParseFractionDouble());
+        // Zero fraction
+        Assert.Equal(0.0, "0/1".ParseFractionDouble());
+        // Zero fraction with zero denominator should return 0
+        Assert.Equal(0.0, "0/0".ParseFractionDouble());
+    }
+
+    [Fact]
+    public void ParseFractionDouble_ShouldHandleEdgeCases()
+    {
+        // Very large numbers
+        Assert.Equal(1000.0, "1000/1".ParseFractionDouble());
+        // Negative (unlikely but should not crash)
+        Assert.Equal(-30.0, "-30/1".ParseFractionDouble());
+    }
 }
