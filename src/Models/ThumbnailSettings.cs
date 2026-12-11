@@ -27,12 +27,24 @@ public class ThumbnailSettings
 {
     private int _count = FFmpegConstants.ThumbnailDefaults.DefaultCount;
     private int _jpegQuality = FFmpegConstants.ThumbnailDefaults.DefaultJpegQuality;
+    private List<TimeSpan> _times = [];
+    private int? _width;
+    private int? _height;
 
     /// <summary>
     /// Explicit list of timestamps at which to capture frames.
     /// When non-empty, takes precedence over <see cref="Count"/>.
     /// </summary>
-    public List<TimeSpan> Times { get; set; } = [];
+    /// <exception cref="ArgumentNullException"><paramref name="value"/> is <see langword="null"/>.</exception>
+    public List<TimeSpan> Times
+    {
+        get => _times;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            _times = value;
+        }
+    }
 
     /// <summary>
     /// Number of thumbnails to extract when <see cref="Times"/> is empty.
@@ -60,13 +72,31 @@ public class ThumbnailSettings
     /// Output width in pixels. Set to <c>-1</c> to derive from <see cref="Height"/> while
     /// preserving the aspect ratio. Leave <c>null</c> to use the source width.
     /// </summary>
-    public int? Width { get; set; }
+    /// <exception cref="InvalidOperationConfigurationException">The value is zero or a negative number other than <c>-1</c>.</exception>
+    public int? Width
+    {
+        get => _width;
+        set
+        {
+            ValidateDimension(value, nameof(Width));
+            _width = value;
+        }
+    }
 
     /// <summary>
     /// Output height in pixels. Set to <c>-1</c> to derive from <see cref="Width"/> while
     /// preserving the aspect ratio. Leave <c>null</c> to use the source height.
     /// </summary>
-    public int? Height { get; set; }
+    /// <exception cref="InvalidOperationConfigurationException">The value is zero or a negative number other than <c>-1</c>.</exception>
+    public int? Height
+    {
+        get => _height;
+        set
+        {
+            ValidateDimension(value, nameof(Height));
+            _height = value;
+        }
+    }
 
     /// <summary>
     /// JPEG quality factor (1 = best quality / largest file, 31 = worst quality / smallest file).
@@ -91,8 +121,11 @@ public class ThumbnailSettings
     /// Validates the settings against the source video before an operation is executed.
     /// </summary>
     /// <param name="inputMedia">The video file that thumbnails will be extracted from.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="inputMedia"/> is <see langword="null"/>.</exception>
     public void Validate(MediaFile inputMedia)
     {
+        ArgumentNullException.ThrowIfNull(inputMedia);
+
         if (Times.Count == 0 && _count < FFmpegConstants.ThumbnailDefaults.MinCount)
             throw new InvalidOperationConfigurationException("Count must be at least 1 when no explicit timestamps are provided");
 
@@ -114,6 +147,13 @@ public class ThumbnailSettings
 
         if (Height.HasValue && Height.Value != FFmpegConstants.ThumbnailDefaults.AutoDimension && Height.Value < 1)
             throw new InvalidOperationConfigurationException($"Height must be greater than 0 (or {FFmpegConstants.ThumbnailDefaults.AutoDimension} for auto)");
+    }
+
+    private static void ValidateDimension(int? value, string propertyName)
+    {
+        if (value.HasValue && value != FFmpegConstants.ThumbnailDefaults.AutoDimension && value < 1)
+            throw new InvalidOperationConfigurationException(
+                $"{propertyName} must be greater than 0 (or {FFmpegConstants.ThumbnailDefaults.AutoDimension} for auto)");
     }
 
     /// <summary>

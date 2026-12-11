@@ -173,18 +173,63 @@ public class ThumbnailSettingsTests : IDisposable
     }
 
     /// <summary>
-    /// Verifies that the Validate method throws an exception when an invalid width is specified.
+    /// Verifies that setting the Width property to an invalid value throws an exception.
     /// </summary>
-    [Fact]
-    public void Validate_WithInvalidWidth_ThrowsException()
+    /// <param name="width">The value to set the Width property to.</param>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-2)]
+    public void Width_InvalidValue_ThrowsException(int width)
     {
-        var media = CreateMediaFileWithDuration(TimeSpan.FromSeconds(60));
-        var settings = new ThumbnailSettings { Width = 0 };
+        var settings = new ThumbnailSettings();
 
-        var act = () => settings.Validate(media);
+        var act = () => settings.Width = width;
 
         act.Should().Throw<InvalidOperationConfigurationException>()
            .WithMessage("*Width*");
+    }
+
+    /// <summary>
+    /// Verifies that setting the Height property to an invalid value throws an exception.
+    /// </summary>
+    /// <param name="height">The value to set the Height property to.</param>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-2)]
+    public void Height_InvalidValue_ThrowsException(int height)
+    {
+        var settings = new ThumbnailSettings();
+
+        var act = () => settings.Height = height;
+
+        act.Should().Throw<InvalidOperationConfigurationException>()
+           .WithMessage("*Height*");
+    }
+
+    /// <summary>
+    /// Verifies that setting the Times property to null throws an exception.
+    /// </summary>
+    [Fact]
+    public void Times_WhenNull_ThrowsArgumentNullException()
+    {
+        var settings = new ThumbnailSettings();
+
+        var act = () => settings.Times = null!;
+
+        act.Should().Throw<ArgumentNullException>();
+    }
+
+    /// <summary>
+    /// Verifies that the Validate method throws an exception when the media file is null.
+    /// </summary>
+    [Fact]
+    public void Validate_WithNullMediaFile_ThrowsArgumentNullException()
+    {
+        var settings = new ThumbnailSettings();
+
+        var act = () => settings.Validate(null!);
+
+        act.Should().Throw<ArgumentNullException>();
     }
 
     /// <summary>
