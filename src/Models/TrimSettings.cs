@@ -64,10 +64,14 @@ public class TrimSettings
     public bool Keyframe { get; set; } = true;
 
     /// <summary>
-    /// Validates the trim settings for consistency.
+    /// Validates the trim settings for consistency against the source media.
     /// </summary>
+    /// <param name="mediaFile">The source media file to validate the trim range against.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="mediaFile"/> is <see langword="null"/>.</exception>
     public void Validate(MediaFile mediaFile)
     {
+        ArgumentNullException.ThrowIfNull(mediaFile);
+
         mediaFile.ValidateAsVideo();
 
         if (StartTime >= mediaFile.Duration)

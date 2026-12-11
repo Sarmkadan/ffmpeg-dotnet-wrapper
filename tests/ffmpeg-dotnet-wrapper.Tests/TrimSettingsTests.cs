@@ -182,6 +182,6 @@ public class TrimSettingsTests
     {
         var settings = new TrimSettings();
 
-        Assert.Throws<NullReferenceException>(() => settings.Validate(null!));
+        Assert.Throws<ArgumentNullException>(() => settings.Validate(null!));
     }
 }
