@@ -61,7 +61,7 @@ public class CacheService : ICacheService
     /// <summary>
     /// Retrieves a cached value if it exists and hasn't expired.
     /// Updates last access time for LRU tracking.
-    /// Returns default value (null) if key doesn't exist or entry expired.
+    /// Returns default value (null) if key doesn't exist, entry expired, or the stored value is not of type <typeparamref name="T"/>.
     /// </summary>
     public T? Get<T>(string key)
     {
@@ -84,12 +84,19 @@ public class CacheService : ICacheService
                 return default;
             }
 
+            // A value stored under a different type is treated as a miss rather than an InvalidCastException
+            if (entry.Value is not T value)
+            {
+                _logger.LogDebug("Cache type mismatch for key: {Key} (requested {Type})", key, typeof(T).Name);
+                return default;
+            }
+
             // Update access time and count for LRU
             entry.LastAccessTime = DateTime.UtcNow;
             entry.AccessCount++;
 
             _logger.LogDebug("Cache hit for key: {Key} (Access #{Count})", key, entry.AccessCount);
-            return (T?)entry.Value;
+            return value;
         }
     }
 
