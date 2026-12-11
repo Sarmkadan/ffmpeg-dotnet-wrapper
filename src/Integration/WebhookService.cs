@@ -38,6 +38,12 @@ public class WebhookEndpoint
     /// <summary>Authentication token for webhook requests.</summary>
     public string? AuthToken { get; set; }
 
+    /// <summary>
+    /// Shared secret for HMAC-SHA256 request signing. When null or empty, requests are not signed.
+    /// The value is never included in <see cref="ToString"/> or log output.
+    /// </summary>
+    public string? SigningSecret { get; set; }
+
     /// <summary>Whether this webhook is active.</summary>
     public bool IsActive { get; set; } = true;
 
@@ -79,6 +85,8 @@ public class WebhookService : IWebhookService, IEventHandler<OperationCompletedE
     private const int DefaultRetryInitialDelayMilliseconds = 1000;
     private const string EventTypeHeaderName = "X-Event-Type";
     private const string EventIdHeaderName = "X-Event-Id";
+    private const string SignatureHeaderName = "X-Webhook-Signature";
+    private const string TimestampHeaderName = "X-Webhook-Timestamp";
 
     private readonly ILogger<WebhookService> _logger;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -201,7 +209,11 @@ public class WebhookService : IWebhookService, IEventHandler<OperationCompletedE
     /// Delivers an event to all registered webhooks that are interested in it.
     /// Implements retry logic using configured policy.
     /// </summary>
-    private async Task DeliverEventToWebhooksAsync<T>(T @event, string eventTypeName) where T : FFmpegEvent
+    /// <param name="event">The event to deliver.</param>
+    /// <param name="eventTypeName">Event type name matched against each webhook's EventTypes and sent in the X-Event-Type header.</param>
+    /// <param name="cancellationToken">Cancels pending deliveries and retries.</param>
+    /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> is canceled during delivery.</exception>
+    public async Task DeliverEventToWebhooksAsync<T>(T @event, string eventTypeName, CancellationToken cancellationToken = default) where T : FFmpegEvent
     {
         ArgumentNullException.ThrowIfNull(@event);
 
@@ -218,7 +230,10 @@ public class WebhookService : IWebhookService, IEventHandler<OperationCompletedE
             return;
 
         var payload = JsonSerializer.Serialize(@event);
-        var tasks = webhooksToNotify.Select(wh => DeliverEventWithPolicyAsync(wh, payload, eventTypeName));
+
+        // One id per event, shared by every webhook and every retry attempt so receivers can deduplicate.
+        var eventId = string.IsNullOrEmpty(@event.EventId) ? Guid.NewGuid().ToString() : @event.EventId;
+        var tasks = webhooksToNotify.Select(wh => DeliverEventWithPolicyAsync(wh, payload, eventTypeName, eventId, cancellationToken));
 
         await Task.WhenAll(tasks);
     }
@@ -227,7 +242,7 @@ public class WebhookService : IWebhookService, IEventHandler<OperationCompletedE
     /// Delivers event payload to a webhook with retry policy.
     /// Uses the configured retry policy for handling transient failures.
     /// </summary>
-    private async Task DeliverEventWithPolicyAsync(WebhookEndpoint webhook, string payload, string eventType)
+    private async Task DeliverEventWithPolicyAsync(WebhookEndpoint webhook, string payload, string eventType, string eventId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(webhook);
         ArgumentException.ThrowIfNullOrWhiteSpace(payload);
@@ -237,7 +252,7 @@ public class WebhookService : IWebhookService, IEventHandler<OperationCompletedE
 
         try
         {
-            await _retryPolicy.ExecuteAsync(async _ =>
+            await _retryPolicy.ExecuteAsync(async attemptToken =>
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post, webhook.Url);
                 request.Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
@@ -256,9 +271,17 @@ public class WebhookService : IWebhookService, IEventHandler<OperationCompletedE
 
                 // Add event type header
                 request.Headers.Add(EventTypeHeaderName, eventType);
-                request.Headers.Add(EventIdHeaderName, Guid.NewGuid().ToString());
+                request.Headers.Add(EventIdHeaderName, eventId);
 
-                using var response = await httpClient.SendAsync(request, _);
+                // Sign per attempt so each timestamp is fresh; the body and event id stay the same.
+                if (!string.IsNullOrEmpty(webhook.SigningSecret))
+                {
+                    var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    request.Headers.Add(TimestampHeaderName, timestamp);
+                    request.Headers.Add(SignatureHeaderName, ComputeSignature(webhook.SigningSecret, timestamp, payload));
+                }
+
+                using var response = await httpClient.SendAsync(request, attemptToken);
 
                 if (response.IsSuccessStatusCode)
                 {
@@ -276,7 +299,11 @@ public class WebhookService : IWebhookService, IEventHandler<OperationCompletedE
 
                 // Convert HTTP error to exception to trigger retry policy
                 throw new HttpRequestException($"Webhook delivery failed with status code: {response.StatusCode}");
-            }, default);
+            }, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex) when (ex is HttpRequestException or TimeoutException)
         {
@@ -286,5 +313,16 @@ public class WebhookService : IWebhookService, IEventHandler<OperationCompletedE
         {
             _logger.LogError(ex, "Unexpected error delivering webhook: {WebhookId}", webhook.WebhookId);
         }
+    }
+
+    /// <summary>
+    /// Computes the X-Webhook-Signature value: <c>sha256=</c> followed by the lowercase hex HMAC-SHA256
+    /// of <c>timestamp + "." + payload</c>, keyed with the UTF-8 bytes of <paramref name="secret"/>.
+    /// </summary>
+    internal static string ComputeSignature(string secret, string timestamp, string payload)
+    {
+        var key = System.Text.Encoding.UTF8.GetBytes(secret);
+        var message = System.Text.Encoding.UTF8.GetBytes(string.Concat(timestamp, ".", payload));
+        return "sha256=" + Convert.ToHexStringLower(System.Security.Cryptography.HMACSHA256.HashData(key, message));
     }
 }

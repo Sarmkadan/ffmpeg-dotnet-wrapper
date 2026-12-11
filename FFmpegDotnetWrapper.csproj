@@ -34,6 +34,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="ffmpeg-dotnet-wrapper.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Remove="examples/**/*.cs" />
     <Compile Remove="tests/**/*.cs" />
     <Compile Remove="src/Api/Controllers/**/*.cs" />
