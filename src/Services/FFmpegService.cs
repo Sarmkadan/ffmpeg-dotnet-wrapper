@@ -235,7 +235,12 @@ public class FFmpegService : IFFmpegService
             settings.InputFiles = operation.InputFiles;
             settings.Validate();
 
-            var result = await ExecuteFFmpegAsync(operation, cancellationToken);
+            if (settings.Crossfade)
+                throw new NotSupportedException("Crossfade merging is not implemented; set MergeSettings.Crossfade to false.");
+
+            var result = settings.TranscodeOnMerge
+                ? await MergeWithConcatFilterAsync(operation, settings, cancellationToken)
+                : await MergeWithConcatDemuxerAsync(operation, settings, cancellationToken);
 
             if (result.IsSuccess)
             {
@@ -741,6 +746,110 @@ public class FFmpegService : IFFmpegService
                 "{Operation} operation failed for {File} with output {OutputPath} after {DurationMs}ms",
                 operationType, inputMedia.Name, playlistPath, stopwatch.ElapsedMilliseconds);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Merges the inputs by stream copy through the concat demuxer. The input list is written to a
+    /// temporary file that is removed once FFmpeg has exited, whether or not the merge succeeded.
+    /// </summary>
+    private async Task<ConversionResult> MergeWithConcatDemuxerAsync(
+        FFmpegOperation operation,
+        MergeSettings settings,
+        CancellationToken cancellationToken)
+    {
+        var listPath = Path.Combine(Path.GetTempPath(), $"ffmpeg-concat-{Guid.NewGuid():N}.txt");
+        try
+        {
+            File.WriteAllText(listPath, BuildConcatListContent(operation.InputFiles));
+
+            operation.InputFiles = new List<string> { listPath };
+            operation.AddInputArgument("-f concat");
+            operation.AddInputArgument("-safe 0");
+            operation.AddArgument("-c copy");
+            AddStreamSelectionArguments(operation, settings);
+
+            return await ExecuteFFmpegAsync(operation, cancellationToken);
+        }
+        finally
+        {
+            DeleteTempFile(listPath);
+        }
+    }
+
+    /// <summary>
+    /// Merges the inputs by decoding and re-encoding them through the concat filter, using the
+    /// codecs and bitrates from <see cref="MergeSettings.TranscodeSettings"/>.
+    /// </summary>
+    private async Task<ConversionResult> MergeWithConcatFilterAsync(
+        FFmpegOperation operation,
+        MergeSettings settings,
+        CancellationToken cancellationToken)
+    {
+        var transcode = settings.TranscodeSettings!; // Validate() guarantees it when TranscodeOnMerge is set
+        var inputCount = operation.InputFiles.Count;
+
+        var streamSelectors = Enumerable.Range(0, inputCount).Select(i => string.Concat(
+            settings.PreserveVideo ? $"[{i}:v:0]" : string.Empty,
+            settings.PreserveAudio ? $"[{i}:a:0]" : string.Empty));
+        var outputLabels = string.Concat(
+            settings.PreserveVideo ? "[outv]" : string.Empty,
+            settings.PreserveAudio ? "[outa]" : string.Empty);
+        var filter = $"{string.Concat(streamSelectors)}concat=n={inputCount}" +
+                     $":v={(settings.PreserveVideo ? 1 : 0)}:a={(settings.PreserveAudio ? 1 : 0)}{outputLabels}";
+
+        operation.AddArgument($"-filter_complex \"{filter}\"");
+
+        if (settings.PreserveVideo)
+        {
+            operation.AddArgument("-map \"[outv]\"");
+            operation.AddArgument($"-c:v {GetVideoCodecName(transcode.VideoCodec)}");
+            operation.AddArgument($"-b:v {transcode.VideoBitrate}k");
+        }
+
+        if (settings.PreserveAudio)
+        {
+            operation.AddArgument("-map \"[outa]\"");
+            operation.AddArgument($"-c:a {GetAudioCodecName(transcode.AudioCodec)}");
+            operation.AddArgument($"-b:a {transcode.AudioBitrate}k");
+        }
+
+        AddStreamSelectionArguments(operation, settings);
+
+        return await ExecuteFFmpegAsync(operation, cancellationToken);
+    }
+
+    /// <summary>
+    /// Appends <c>-an</c> or <c>-vn</c> when audio or video is not to be preserved in the merged output.
+    /// </summary>
+    private static void AddStreamSelectionArguments(FFmpegOperation operation, MergeSettings settings)
+    {
+        if (!settings.PreserveAudio)
+            operation.AddArgument("-an");
+
+        if (!settings.PreserveVideo)
+            operation.AddArgument("-vn");
+    }
+
+    /// <summary>
+    /// Builds the body of a concat demuxer list file: one <c>file '...'</c> line per input, with
+    /// absolute paths (the demuxer resolves relative entries against the list file's directory)
+    /// and single quotes escaped as <c>'\''</c>.
+    /// </summary>
+    private static string BuildConcatListContent(IEnumerable<string> inputFiles) =>
+        string.Concat(inputFiles.Select(file =>
+            $"file '{Path.GetFullPath(file).Replace("'", "'\\''", StringComparison.Ordinal)}'\n"));
+
+    private void DeleteTempFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (IOException ex)
+        {
+            _logger.LogWarning(ex, "Failed to delete temporary file {Path}", path);
         }
     }
 
